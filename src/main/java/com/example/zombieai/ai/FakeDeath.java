@@ -41,6 +41,8 @@ public final class FakeDeath {
         long start, wakeAt, maxAt, lastSent;
         float yaw;
         FakeDeathPacket begin;
+        CorpseInfo.RagPose ref;   // the ragdoll right after its first tick (its parts have their poses by then; it has hardly turned yet)
+        float scale;
     }
 
     private static final Map<Mob, State> DOWN = new IdentityHashMap<>();
@@ -80,8 +82,14 @@ public final class FakeDeath {
             float yaw = mob.yBodyRot;
             Object rag = CorpseInfo.newRagdoll(body, center, yaw, velocity, spin);
             if (rag == null) return false;
-            CompoundTag ref = CorpseInfo.encodePose(rag, center);
+            // the first tick gives every part its pose; the pose after it is the reference (the ragdoll has not turned yet)
+            Object[] first = CorpseInfo.tickRagdoll(rag, mob);
+            Vec3 c1 = first != null ? (Vec3) first[0] : center;
+            CompoundTag ref = CorpseInfo.encodePose(rag, c1);
             State st = new State();
+            st.ref = CorpseInfo.poseOf(rag);
+            st.scale = (float) BodyBox.scaleOf(mob);
+            ZombieAIMod.LOGGER.info("[fakedeath] standing pose of the ragdoll (offsets from its centre): {}", describe(st.ref, c1));
             st.rag = rag;
             st.yaw = yaw;
             long now = level.getGameTime();
@@ -89,7 +97,7 @@ public final class FakeDeath {
             st.start = now;
             st.wakeAt = now + 20L * (min + mob.getRandom().nextInt(max - min + 1));
             st.maxAt = now + 20L * max + 100L;
-            st.begin = new FakeDeathPacket(mob.getId(), FakeDeathPacket.BEGIN, center.x, center.y, center.z, ref.getInt("Mask"), ref.getIntArray("Data"),
+            st.begin = new FakeDeathPacket(mob.getId(), FakeDeathPacket.BEGIN, c1.x, c1.y, c1.z, ref.getInt("Mask"), ref.getIntArray("Data"),
                     mob.getX(), mob.getY(), mob.getZ(), yaw, (float) BodyBox.scaleOf(mob));
             DOWN.put(mob, st);
             mob.getPersistentData().putBoolean(K_DOWN, true);
@@ -106,6 +114,15 @@ public final class FakeDeath {
         }
     }
 
+    private static String describe(CorpseInfo.RagPose p, Vec3 c) {
+        StringBuilder sb = new StringBuilder();
+        for (Map.Entry<String, Vec3> en : p.pos.entrySet()) {
+            Vec3 o = en.getValue().subtract(c);
+            sb.append(en.getKey()).append(String.format(java.util.Locale.ROOT, "(%.2f %.2f %.2f) ", o.x, o.y, o.z));
+        }
+        return sb.toString();
+    }
+
     private static void send(Mob mob, FakeDeathPacket p) {
         ZombieNet.CHANNEL.send(PacketDistributor.TRACKING_ENTITY.with(() -> mob), p);
     }
@@ -114,11 +131,11 @@ public final class FakeDeath {
     public static void onLevelTick(TickEvent.LevelTickEvent e) {
         if (e.phase != TickEvent.Phase.END || !(e.level instanceof ServerLevel level) || DOWN.isEmpty()) return;
         long now = level.getGameTime();
-        DOWN.entrySet().removeIf(en -> {
+        for (Map.Entry<Mob, State> en : new java.util.ArrayList<>(DOWN.entrySet())) {
             Mob mob = en.getKey();
             State st = en.getValue();
-            if (mob.level() != level) return false;
-            if (!mob.isAlive() || mob.isRemoved()) { release(mob, false); return true; }
+            if (mob.level() != level) continue;
+            if (!mob.isAlive() || mob.isRemoved()) { release(mob, false); continue; }
             try {
                 Object[] r = CorpseInfo.tickRagdoll(st.rag, mob);
                 if (r != null) {
@@ -136,7 +153,7 @@ public final class FakeDeath {
             } catch (ReflectiveOperationException | RuntimeException ex) {
                 ZombieAIMod.LOGGER.error("[fakedeath] the ragdoll failed, the zombie stands up: {}", ex.toString());
                 release(mob, true);
-                return true;
+                continue;
             }
             mob.setDeltaMovement(0.0, 0.0, 0.0);
             mob.fallDistance = 0.0F;
@@ -147,10 +164,8 @@ public final class FakeDeath {
             try { asleep = CorpseInfo.ragdollSleeping(st.rag); } catch (ReflectiveOperationException ignored) { }
             if ((now >= st.wakeAt && asleep) || now >= st.maxAt) {
                 wake(mob, st);
-                return true;
             }
-            return false;
-        });
+        }
     }
 
     /** It gets up: the ragdoll's limb angles in this tick are where the procedural get-up starts. */
@@ -165,8 +180,7 @@ public final class FakeDeath {
             Object body = BodyHeal.bodyOf(mob);
             boolean lbk = false;
             try { lbk = BodyHeal.legsBroken(body, mob.getPersistentData()); } catch (ReflectiveOperationException | RuntimeException ignored) { }
-            double gy = UndreadEvents.groundYAt(level, mob.getX(), mob.getY() + 0.3, mob.getZ());
-            CorpseInfo.Lying lay = CorpseInfo.measureRagdoll(mob, body, st.rag, gy, st.yaw, lbk);
+            CorpseInfo.Lying lay = CorpseInfo.measureFromCreation(mob, st.rag, st.ref, st.yaw, st.scale, lbk);
             if (lay != null) {
                 variant = lbk ? RiseMath.PROC_BROKEN : (lay.down ? RiseMath.PROC_FRONT : RiseMath.PROC_BACK);
                 roll = lay.roll;

@@ -38,7 +38,7 @@ public final class RiseClient {
         if (MAP.size() > 64) MAP.clear();
         MAP.put(p.entityId, r);
         if (mc.player != null) {
-            mc.player.displayClientMessage(net.minecraft.network.chat.Component.literal("[getup build fd1] variant " + r.variant
+            mc.player.displayClientMessage(net.minecraft.network.chat.Component.literal("[getup build fd2] variant " + r.variant
                     + (r.limbs == null ? ", NO ragdoll limbs (tidy start)" : ", ragdoll limbs received") + ", roll " + Math.round(r.roll)
                     + ", " + r.total + " ticks" + (r.live ? ", from live body" : "")), false);
         }

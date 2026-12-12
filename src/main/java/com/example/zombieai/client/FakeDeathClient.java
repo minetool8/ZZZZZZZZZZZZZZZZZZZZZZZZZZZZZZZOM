@@ -28,7 +28,7 @@ public final class FakeDeathClient {
 
     private static final class Ragdoll {
         final Quaternionf[] refQ = new Quaternionf[PARTS];
-        final Vec3[] refT = new Vec3[PARTS], pivotS = new Vec3[PARTS];
+        final Vec3[] refT = new Vec3[PARTS], lever = new Vec3[PARTS];   // lever: from the part's centre to its joint, in the standing pose
         int[] cur, prev;
         int curMask, prevMask;
         Vec3 curC, prevC;
@@ -58,10 +58,13 @@ public final class FakeDeathClient {
                 Vec3 t = pos(c, p.data, o);
                 r.refT[o] = t;
                 r.refQ[o] = quat(p.data, o);
-                // the joint as the standing zombie has it; the side is whichever matches the segment (PixelGore's body may be mirrored)
+                // the joint of the standing zombie, relative to the centre the ragdoll was made around (the zombie stood at feet,
+                // the centre 0.98 above); the side is whichever matches the segment (PixelGore's body may be mirrored)
+                Vec3 centre0 = feet.add(0.0, 0.98, 0.0);
                 float[] j = JOINT[o];
-                Vec3 a = joint(feet, right, back, j[0], j[1], j[2], p.scale), b = joint(feet, right, back, -j[0], j[1], j[2], p.scale);
-                r.pivotS[o] = a.distanceToSqr(t) <= b.distanceToSqr(t) ? a : b;
+                Vec3 a = joint(feet, right, back, j[0], j[1], j[2], p.scale).subtract(centre0), b = joint(feet, right, back, -j[0], j[1], j[2], p.scale).subtract(centre0);
+                Vec3 off = t.subtract(c);
+                r.lever[o] = (a.distanceToSqr(off) <= b.distanceToSqr(off) ? a : b).subtract(off);
             }
             if (fresh) { r.cur = p.data; r.curMask = p.mask; r.curC = c; r.prev = p.data; r.prevMask = p.mask; r.prevC = c; r.updTick = mc.level.getGameTime(); }
             MAP.put(p.entityId, r);
@@ -109,7 +112,7 @@ public final class FakeDeathClient {
             Vec3 t = t0.add(t1.subtract(t0).scale(a));
             Quaternionf q1 = quat(r.cur, o), q = pv ? quat(r.prev, o).slerp(q1, a) : q1;
             Quaternionf d = new Quaternionf(q).mul(new Quaternionf(r.refQ[o]).invert());   // the turn since the standing pose
-            Vec3 lever = r.pivotS[o].subtract(r.refT[o]);
+            Vec3 lever = r.lever[o];
             Vector3f lv = d.transform(new Vector3f((float) lever.x, (float) lever.y, (float) lever.z));
             Vec3 pivot = t.add(lv.x, lv.y, lv.z).subtract(origin);   // where the joint is now, relative to the zombie
             // joint position and the turn in the zombie's own axes (right, up, back), unscaled
