@@ -28,7 +28,7 @@ public final class FakeDeathClient {
 
     private static final class Ragdoll {
         final Quaternionf[] refQ = new Quaternionf[PARTS];
-        final Vec3[] refT = new Vec3[PARTS], lever = new Vec3[PARTS];   // lever: from the part's centre to its joint, in the standing pose
+        final Vec3[] refT = new Vec3[PARTS], lever = new Vec3[PARTS], neckOff = new Vec3[PARTS];   // neckOff: the joint's place on the standing torso, from the neck   // lever: from the part's centre to its joint, in the standing pose
         int[] cur, prev;
         int curMask, prevMask;
         Vec3 curC, prevC;
@@ -64,7 +64,10 @@ public final class FakeDeathClient {
                 float[] j = JOINT[o];
                 Vec3 a = joint(feet, right, back, j[0], j[1], j[2], p.scale).subtract(centre0), b = joint(feet, right, back, -j[0], j[1], j[2], p.scale).subtract(centre0);
                 Vec3 off = t.subtract(c);
-                r.lever[o] = (a.distanceToSqr(off) <= b.distanceToSqr(off) ? a : b).subtract(off);
+                Vec3 jw = a.distanceToSqr(off) <= b.distanceToSqr(off) ? a : b;   // the joint, relative to the centre
+                r.lever[o] = jw.subtract(off);
+                Vec3 neck = feet.add(0.0, 1.5 * p.scale, 0.0).subtract(centre0);
+                r.neckOff[o] = jw.subtract(neck);
             }
             if (fresh) { r.cur = p.data; r.curMask = p.mask; r.curC = c; r.prev = p.data; r.prevMask = p.mask; r.prevC = c; r.updTick = mc.level.getGameTime(); }
             MAP.put(p.entityId, r);
@@ -104,18 +107,31 @@ public final class FakeDeathClient {
         double yr = Math.toRadians(bodyYaw);
         double rx = -Math.cos(yr), rz = -Math.sin(yr), bx = Math.sin(yr), bz = -Math.cos(yr);
         Vector3f[] axis = {new Vector3f((float) rx, 0.0F, (float) rz), new Vector3f(0.0F, 1.0F, 0.0F), new Vector3f((float) bx, 0.0F, (float) bz)};
-        for (int i = 0; i < 7; i++) {
-            int o = MODEL_TO_PART[i];
-            if (r.refQ[o] == null || !has(r.curMask, r.cur, o)) return false;
+        int tp = TORSO;
+        if (r.refQ[tp] == null || !has(r.curMask, r.cur, tp)) return false;
+        Quaternionf[] dq = new Quaternionf[PARTS];
+        Vec3[] tNow = new Vec3[PARTS];
+        for (int o = 0; o < PARTS; o++) {
+            if (r.refQ[o] == null || !has(r.curMask, r.cur, o)) continue;
             boolean pv = has(r.prevMask, r.prev, o);
             Vec3 t1 = pos(r.curC, r.cur, o), t0 = pv ? pos(r.prevC, r.prev, o) : t1;
-            Vec3 t = t0.add(t1.subtract(t0).scale(a));
+            tNow[o] = t0.add(t1.subtract(t0).scale(a));
             Quaternionf q1 = quat(r.cur, o), q = pv ? quat(r.prev, o).slerp(q1, a) : q1;
-            Quaternionf d = new Quaternionf(q).mul(new Quaternionf(r.refQ[o]).invert());   // the turn since the standing pose
-            Vec3 lever = r.lever[o];
-            Vector3f lv = d.transform(new Vector3f((float) lever.x, (float) lever.y, (float) lever.z));
-            Vec3 pivot = t.add(lv.x, lv.y, lv.z).subtract(origin);   // where the joint is now, relative to the zombie
-            // joint position and the turn in the zombie's own axes (right, up, back), unscaled
+            dq[o] = new Quaternionf(q).mul(new Quaternionf(r.refQ[o]).invert());   // the turn since the standing pose
+        }
+        // the neck: where the torso's joint is now. Every other joint sits on the torso (a shoulder, a hip, the neck are points of the torso),
+        // so limbs stay attached to the body whatever the ragdoll's own joints do (stretch, soft constraints); each limb still turns by its own part's rotation.
+        Vector3f lt = dq[tp].transform(new Vector3f((float) r.lever[tp].x, (float) r.lever[tp].y, (float) r.lever[tp].z));
+        Vec3 neckNow = tNow[tp].add(lt.x, lt.y, lt.z);
+        for (int i = 0; i < 7; i++) {
+            int o = MODEL_TO_PART[i];
+            Quaternionf d = dq[o] != null ? dq[o] : dq[tp];   // a part that is gone follows the torso
+            Vec3 pivot;
+            if (o == tp) pivot = neckNow.subtract(origin);
+            else {
+                Vector3f no = dq[tp].transform(new Vector3f((float) r.neckOff[o].x, (float) r.neckOff[o].y, (float) r.neckOff[o].z));
+                pivot = neckNow.add(no.x, no.y, no.z).subtract(origin);
+            }
             float px = (float) (pivot.x * rx + pivot.z * rz) / sc, py = (float) pivot.y / sc, pz = (float) (pivot.x * bx + pivot.z * bz) / sc;
             float[][] R = new float[3][3];
             for (int j = 0; j < 3; j++) {

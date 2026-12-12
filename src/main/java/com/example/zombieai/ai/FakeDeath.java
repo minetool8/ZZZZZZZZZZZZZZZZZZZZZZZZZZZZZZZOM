@@ -78,6 +78,7 @@ public final class FakeDeath {
         try {
             Object body = BodyHeal.bodyOf(mob);
             if (body == null || !CorpseInfo.fakeAvailable()) return false;
+            try { BodyHeal.trackParts(body, mob.getPersistentData()); } catch (ReflectiveOperationException | RuntimeException ignored) { }
             Vec3 center = new Vec3(mob.getX(), mob.getY() + 0.98, mob.getZ());
             float yaw = mob.yBodyRot;
             Object rag = CorpseInfo.newRagdoll(body, center, yaw, velocity, spin);
@@ -176,10 +177,12 @@ public final class FakeDeath {
         float[] limbs = null;
         Vec3 hip = null;
         float yaw = st.yaw;
+        int mask = 0;
         try {
             Object body = BodyHeal.bodyOf(mob);
             boolean lbk = false;
-            try { lbk = BodyHeal.legsBroken(body, mob.getPersistentData()); } catch (ReflectiveOperationException | RuntimeException ignored) { }
+            try { mask = BodyHeal.limbMask(body, mob.getPersistentData()); } catch (ReflectiveOperationException | RuntimeException ignored) { }
+            lbk = (mask & 12) != 0;   // a broken leg: it gets up the way a crawler does, on its arms, whatever the other leg can do
             CorpseInfo.Lying lay = CorpseInfo.measureFromCreation(mob, st.rag, st.ref, st.yaw, st.scale, lbk);
             if (lay != null) {
                 variant = lbk ? RiseMath.PROC_BROKEN : (lay.down ? RiseMath.PROC_FRONT : RiseMath.PROC_BACK);
@@ -194,8 +197,8 @@ public final class FakeDeath {
             ZombieAIMod.LOGGER.error("[fakedeath] could not read the ragdoll for the get-up: {}", ex.toString());
         }
         release(mob, true);
-        com.example.zombieai.ai.UndreadEvents.startRise(mob, variant, roll, limbs, hip, yaw);
-        ZombieAIMod.LOGGER.info("[fakedeath] the zombie gets up from its ragdoll pose (variant {}, limbs {})", variant, limbs == null ? "NOT READ" : "read");
+        com.example.zombieai.ai.UndreadEvents.startRise(mob, variant, roll, limbs, hip, yaw, mask);
+        ZombieAIMod.LOGGER.info("[fakedeath] the zombie gets up from its ragdoll pose (variant {}, limbs {}, broken limbs mask {})", variant, limbs == null ? "NOT READ" : "read", Integer.toBinaryString(mask));
     }
 
     /** The ragdoll is gone: the zombie is an ordinary entity again (gravity back; the AI comes back when its get-up is over). */

@@ -311,9 +311,9 @@ public final class UndreadEvents {
      * A fake-dead zombie (its own PixelGore ragdoll, see FakeDeath) gets up: the SAME entity is put where its hips lie, turned the way
      * its body lies, and the procedural get-up starts from the limb angles the ragdoll had in its last tick.
      */
-    public static boolean startRise(Mob mob, int variant, float roll, float[] limbs, net.minecraft.world.phys.Vec3 hip, float yaw) {
+    public static boolean startRise(Mob mob, int variant, float roll, float[] limbs, net.minecraft.world.phys.Vec3 hip, float yaw, int brokenMask) {
         if (!(mob.level() instanceof ServerLevel level) || RISING.containsKey(mob)) return false;
-        final int seed = level.getRandom().nextInt();
+        final int seed = (level.getRandom().nextInt() & 0x0FFFFFFF) | ((brokenMask & 15) << 28);   // the top 4 bits: which limbs are broken (arms 0,1, legs 2,3)
         final float[] fl = ProcPose.quantize(limbs);
         final float fr = Math.round(Math.max(-254.0F, Math.min(254.0F, roll)) / 2.0F) * 2.0F;
         double x = mob.getX(), y = mob.getY(), z = mob.getZ();

@@ -346,8 +346,35 @@ public final class CorpseInfo {
             org.joml.Vector3f frS = new org.joml.Vector3f((float) -Math.sin(yr0), 0.0F, (float) Math.cos(yr0));
             org.joml.Vector3f sdS = new org.joml.Vector3f((float) Math.cos(yr0), 0.0F, (float) Math.sin(yr0));   // left minus right
             org.joml.Vector3f lg = dt.transform(new org.joml.Vector3f(up));
-            org.joml.Vector3f frA = dt.transform(new org.joml.Vector3f(frS)), sdA = dt.transform(new org.joml.Vector3f(sdS));
+            org.joml.Vector3f frA = dt.transform(new org.joml.Vector3f(frS)), sdA = dt.transform(new org.joml.Vector3f(sdS));   // (replaced by the positions below when they are known)
 
+            // Face up or down is also read from where the parts ARE (the head against the legs, the left arm against the right): if the
+            // rotations and the positions disagree the positions win (a zombie lying on its stomach must never be taken for one on its back)
+            Vec3 pHead = cur.pos.get("HEAD"), pTorso = cur.pos.get("TORSO");
+            Vec3 pLegs = mid(cur.pos, "RIGHT_LEG", "LEFT_LEG");
+            Vec3 pLA = cur.pos.get("LEFT_ARM"), pRA = cur.pos.get("RIGHT_ARM"), rLA = ref.pos.get("LEFT_ARM"), rRA = ref.pos.get("RIGHT_ARM");
+            Vec3 top = pHead != null ? pHead : pTorso;
+            Vec3 bottom = pLegs != null ? pLegs : (pHead != null ? pTorso : null);
+            boolean fromPositions = false;
+            if (top != null && bottom != null && pLA != null && pRA != null && rLA != null && rRA != null && top.subtract(bottom).lengthSqr() > 0.04) {
+                Vec3 sdRef = rLA.subtract(rRA);
+                double hand = sdRef.x * Math.cos(yr0) + sdRef.z * Math.sin(yr0);   // which way the standing body's left arm lay against the zombie's left
+                if (sdRef.lengthSqr() > 0.04 && Math.abs(hand) > 0.05) {
+                    Vec3 upP = top.subtract(bottom).normalize();
+                    Vec3 sdP = pLA.subtract(pRA).scale(hand >= 0.0 ? 1.0 : -1.0);
+                    sdP = sdP.subtract(upP.scale(sdP.dot(upP)));
+                    if (sdP.lengthSqr() > 1.0E-4) {
+                        sdP = sdP.normalize();
+                        Vec3 frP = sdP.cross(upP).normalize();
+                        boolean downRot = frA.y < 0.0F, downPos = frP.y < 0.0;
+                        if (downRot != downPos) {
+                            ZombieAIMod.LOGGER.warn("[undread] rotations say face {}, the part positions say face {}: the positions are used", downRot ? "down" : "up", downPos ? "down" : "up");
+                        }
+                        lg = f3(upP); frA = f3(frP); sdA = f3(sdP);
+                        fromPositions = true;
+                    }
+                }
+            }
             Lying out = new Lying();
             out.down = frA.y < 0.0F;
             out.roll = (float) Math.max(-90.0, Math.min(90.0, -Math.toDegrees(Math.atan2(sdA.y, Math.abs(frA.y)))));
@@ -394,8 +421,8 @@ public final class CorpseInfo {
                 org.joml.Vector3f off = dt.transform(new org.joml.Vector3f(0.0F, (float) (0.375 * sc), 0.0F));
                 out.hip = new Vec3(ta.x - off.x, ta.y - off.y, ta.z - off.z);
             }
-            ZombieAIMod.LOGGER.info("[undread] ragdoll read (own ragdoll): face {}, roll {}, torso {} head {} arms {}/{} legs {}/{}, body yaw {}, hips {}",
-                    out.down ? "down" : "up", Math.round(out.roll), Math.round(l[0]), Math.round(l[1]), Math.round(l[2]), Math.round(l[3]), Math.round(l[6]), Math.round(l[7]),
+            ZombieAIMod.LOGGER.info("[undread] ragdoll read (own ragdoll, {}): face {}, roll {}, torso {} head {} arms {}/{} legs {}/{}, body yaw {}, hips {}",
+                    fromPositions ? "face from positions" : "face from rotations", out.down ? "down" : "up", Math.round(out.roll), Math.round(l[0]), Math.round(l[1]), Math.round(l[2]), Math.round(l[3]), Math.round(l[6]), Math.round(l[7]),
                     Math.round(out.yaw), out.hip == null ? "unknown" : String.format("%.2f %.2f %.2f", out.hip.x, out.hip.y, out.hip.z));
             return out;
         } catch (ReflectiveOperationException | RuntimeException e) {

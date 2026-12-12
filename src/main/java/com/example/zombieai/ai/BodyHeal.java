@@ -137,6 +137,23 @@ public final class BodyHeal {
         return false;
     }
 
+    /** Which limbs are broken: bit 0 right arm, 1 left arm, 2 right leg, 3 left leg (less than half of the voxels it once had, or gone). */
+    public static int limbMask(Object body, CompoundTag d) throws ReflectiveOperationException {
+        trackParts(body, d);
+        int[] mx = d.getIntArray(K_PMAX);
+        if (mx.length != parts.length) return 0;
+        int mask = 0;
+        for (int i = 0; i < parts.length; i++) {
+            String n = parts[i].toString().toUpperCase(java.util.Locale.ROOT);
+            int bit = n.contains("RIGHT_ARM") ? 0 : n.contains("LEFT_ARM") ? 1 : n.contains("RIGHT_LEG") ? 2 : n.contains("LEFT_LEG") ? 3 : -1;
+            if (bit < 0) continue;
+            Object g = grid.invoke(body, parts[i]);
+            int c = g == null ? 0 : (Integer) count.invoke(g);
+            if (mx[i] >= 20 && c < mx[i] * 0.5) mask |= 1 << bit;
+        }
+        return mask;
+    }
+
     private static Object headPart;
 
     /** Voxels left in the head (-1 when unknown). A drop while the zombie lies down means the head was hit. */
