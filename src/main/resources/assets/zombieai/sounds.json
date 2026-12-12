@@ -1,0 +1,106 @@
+{
+  "scream_zombie": {
+    "sounds": [
+      {
+        "name": "zombieai:scream_zombie",
+        "stream": false
+      }
+    ]
+  },
+  "scream_demon": {
+    "sounds": [
+      {
+        "name": "zombieai:scream_demon",
+        "stream": false
+      }
+    ]
+  },
+  "scream_cod": {
+    "sounds": [
+      {
+        "name": "zombieai:scream_cod",
+        "stream": false
+      }
+    ]
+  },
+  "sneak_growl_zombie": {
+    "sounds": [
+      {
+        "name": "minecraft:entity.zombie.ambient",
+        "type": "event"
+      }
+    ]
+  },
+  "sneak_growl_husk": {
+    "sounds": [
+      {
+        "name": "minecraft:entity.husk.ambient",
+        "type": "event"
+      }
+    ]
+  },
+  "sneak_growl_drowned": {
+    "sounds": [
+      {
+        "name": "minecraft:entity.drowned.ambient",
+        "type": "event"
+      }
+    ]
+  },
+  "sneak_growl_villager": {
+    "sounds": [
+      {
+        "name": "minecraft:entity.zombie_villager.ambient",
+        "type": "event"
+      }
+    ]
+  },
+  "sneak_growl_piglin": {
+    "sounds": [
+      {
+        "name": "minecraft:entity.zombified_piglin.angry",
+        "type": "event"
+      }
+    ]
+  },
+  "sneak_growl_hurt": {
+    "sounds": [
+      {
+        "name": "minecraft:entity.zombie.hurt",
+        "type": "event"
+      }
+    ]
+  },
+  "sneak_growl_zoglin": {
+    "sounds": [
+      {
+        "name": "minecraft:entity.zoglin.angry",
+        "type": "event"
+      }
+    ]
+  },
+  "body_fall": {
+    "sounds": [
+      {
+        "name": "zombieai:body_fall_1",
+        "stream": false
+      },
+      {
+        "name": "zombieai:body_fall_2",
+        "stream": false
+      },
+      {
+        "name": "zombieai:body_fall_3",
+        "stream": false
+      },
+      {
+        "name": "zombieai:body_fall_4",
+        "stream": false
+      },
+      {
+        "name": "zombieai:body_fall_5",
+        "stream": false
+      }
+    ]
+  }
+}

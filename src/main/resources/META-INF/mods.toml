@@ -1,0 +1,44 @@
+modLoader="javafml"
+loaderVersion="[47,)"
+license="MIT"
+
+[[mods]]
+modId="zombieai"
+version="1.0.0"
+displayName="Zombie AI Overhaul"
+# Mod works server-side; clients with the mod additionally see the size scaling.
+displayTest="IGNORE_ALL_VERSION"
+description='''
+Zombies and Husks are blind (1 block) and work by hearing: voice chat, gunshots, speakers/radios and
+footsteps, ranked by priority. Randomized speed/health and size.
+'''
+
+[[dependencies.zombieai]]
+    modId="forge"
+    mandatory=true
+    versionRange="[47,)"
+    ordering="NONE"
+    side="BOTH"
+
+[[dependencies.zombieai]]
+    modId="minecraft"
+    mandatory=true
+    versionRange="[1.20.1,1.21)"
+    ordering="NONE"
+    side="BOTH"
+
+# Optional: without Simple Voice Chat the mod still works, just without hearing.
+[[dependencies.zombieai]]
+    modId="voicechat"
+    mandatory=false
+    versionRange="[2.4.0,)"
+    ordering="AFTER"
+    side="SERVER"
+
+# Optional: our bigger hand models for the ConquestReforged bottles must load AFTER its own models.
+[[dependencies.zombieai]]
+    modId="conquest"
+    mandatory=false
+    versionRange="[0,)"
+    ordering="AFTER"
+    side="BOTH"
