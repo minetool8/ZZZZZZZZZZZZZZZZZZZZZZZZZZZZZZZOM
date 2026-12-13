@@ -111,6 +111,11 @@ public final class HitReaction {
             }
         }
         if (body != null && zone < 0) zone = body.zone(hit);
+        if (body == null && rayA != null && FakeDeath.isDown(mob)) {
+            // A fake-dead zombie lies as a ragdoll: the head is where the ragdoll's head is, so a hit there is a head shot (and kills)
+            int fz = FakeDeath.zone(mob, rayA, rayB);
+            if (fz >= 0) zone = fz;
+        }
         if (body == null && rayA != null && BodyHeal.crawling(mob)) {
             // A crawling zombie: its head is down by the floor, not at the top of the (standing) hitbox. PixelGore's boxes of the
             // crawling pose decide, so a head shot is a head shot whatever the angle.

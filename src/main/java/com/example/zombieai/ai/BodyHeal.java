@@ -259,6 +259,22 @@ public final class BodyHeal {
     private static boolean isLeg(Object part) { return part.toString().toUpperCase(java.util.Locale.ROOT).contains("LEG"); }
 
     /** True while PixelGore draws this zombie crawling (an injured leg). */
+    /** The box around the crawling body (the union of PixelGore's boxes of its parts), or null. A crawler's head is out of the standing-size hitbox. */
+    public static net.minecraft.world.phys.AABB crawlBox(Mob mob) {
+        if (!PIXELGORE || !initCrawl()) return null;
+        try {
+            net.minecraft.world.phys.AABB u = null;
+            for (int i = 0; i < parts.length; i++) {
+                net.minecraft.world.phys.AABB b = (net.minecraft.world.phys.AABB) partBoxM.invoke(null, mob, parts[i]);
+                if (b != null) u = u == null ? b : u.minmax(b);
+            }
+            if (u == null || u.getXsize() > 3.0 || u.getZsize() > 3.0 || u.getYsize() > 2.5) return null;
+            return u;
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            return null;
+        }
+    }
+
     public static boolean crawling(Mob mob) {
         if (!PIXELGORE || !initCrawl()) return false;
         try {

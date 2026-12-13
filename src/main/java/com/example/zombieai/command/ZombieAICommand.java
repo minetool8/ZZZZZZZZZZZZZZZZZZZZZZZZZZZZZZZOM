@@ -59,7 +59,11 @@ public final class ZombieAICommand {
                         .requires(ZombieAICommand::canConfigure)
                         .executes(ctx -> testHelp(ctx.getSource()))
                         .then(Commands.literal("undread").executes(ctx -> testUndread(ctx.getSource())))
-                        .then(Commands.literal("fakedeath").executes(ctx -> testFakeDeath(ctx.getSource())))
+                        .then(Commands.literal("fakedeath").executes(ctx -> testFakeDeath(ctx.getSource(), "plain"))
+                                .then(Commands.literal("explosion").executes(ctx -> testFakeDeath(ctx.getSource(), "explosion")))
+                                .then(Commands.literal("chest").executes(ctx -> testFakeDeath(ctx.getSource(), "chest")))
+                                .then(Commands.literal("legs").executes(ctx -> testFakeDeath(ctx.getSource(), "legs")))
+                                .then(Commands.literal("light").executes(ctx -> testFakeDeath(ctx.getSource(), "light"))))
                         .then(Commands.literal("crawl").executes(ctx -> testCrawl(ctx.getSource())))
                         .then(Commands.literal("scream").executes(ctx -> testScream(ctx.getSource(), false)))
                         .then(Commands.literal("screamcall").executes(ctx -> testScream(ctx.getSource(), true)))
@@ -251,7 +255,8 @@ public final class ZombieAICommand {
                 return 0;
             }
         } else if (name.startsWith("getup")) {
-            int variant = Integer.parseInt(name.substring(5)) - 1;   // getup1 = 0 ... getup4 = 3
+            int variant = new int[]{com.example.zombieai.ai.RiseMath.PROC_BACK, com.example.zombieai.ai.RiseMath.PROC_FRONT,
+                    com.example.zombieai.ai.RiseMath.PROC_BROKEN, com.example.zombieai.ai.RiseMath.PROC_BROKEN}[Math.max(0, Math.min(3, Integer.parseInt(name.substring(5)) - 1))];   // no scripted get-ups any more
             if (!UndreadEvents.testGetUp(level, z, yaw, variant)) {
                 src.sendFailure(Component.literal("Could not start the get-up."));
                 return 0;
@@ -271,7 +276,7 @@ public final class ZombieAICommand {
 
     /** /zombieai test undread: spawns an undread zombie 4 blocks in front of you. */
     /** Summons a zombie that falls as a physics ragdoll at once (the same entity), lies for a while and gets up from its pose. */
-    private static int testFakeDeath(CommandSourceStack src) throws CommandSyntaxException {
+    private static int testFakeDeath(CommandSourceStack src, String kind) throws CommandSyntaxException {
         ServerPlayer player = src.getPlayerOrException();
         ServerLevel level = player.serverLevel();
         net.minecraft.world.entity.monster.Zombie z = net.minecraft.world.entity.EntityType.ZOMBIE.create(level);
@@ -285,8 +290,18 @@ public final class ZombieAICommand {
         z.setPersistenceRequired();
         z.addEffect(new net.minecraft.world.effect.MobEffectInstance(net.minecraft.world.effect.MobEffects.FIRE_RESISTANCE, 20 * 60 * 5, 0, false, false));
         level.addFreshEntity(z);
-        net.minecraft.world.phys.Vec3 push = new net.minecraft.world.phys.Vec3(look.x / len * 0.28, 0.07, look.z / len * 0.28);
-        boolean ok = com.example.zombieai.ai.FakeDeath.begin(z, push, (level.getRandom().nextDouble() - 0.5) * 0.4);
+        // the kinds mimic how a real hit would have felled it: the push, the spin and what it does to the get-up
+        double sp = 0.28, upv = 0.07, spin = (level.getRandom().nextDouble() - 0.5) * 0.4;
+        int fctx = 0;
+        switch (kind) {
+            case "explosion" -> { sp = 0.5; upv = 0.45; spin = 0.5; fctx = com.example.zombieai.ai.FakeDeath.CTX_DAZED; }
+            case "chest" -> { sp = 0.34; upv = 0.06; fctx = com.example.zombieai.ai.FakeDeath.CTX_WINDED; }
+            case "legs" -> { sp = 0.16; upv = 0.18; spin = 0.45; }
+            case "light" -> { sp = 0.12; upv = 0.05; fctx = com.example.zombieai.ai.FakeDeath.CTX_HURRIED; }
+            default -> { }
+        }
+        net.minecraft.world.phys.Vec3 push = new net.minecraft.world.phys.Vec3(look.x / len * sp, upv, look.z / len * sp);
+        boolean ok = com.example.zombieai.ai.FakeDeath.begin(z, push, spin, fctx);
         src.sendSuccess(() -> Component.literal(ok
                 ? "Zombie spawned and fell as a PixelGore ragdoll (same entity). It gets up after a while."
                 : "The zombie spawned, but the ragdoll could not be made: " + com.example.zombieai.ai.BodyHeal.statusText() + " (see the log: [fakedeath])"), false);

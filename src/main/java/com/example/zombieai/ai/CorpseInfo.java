@@ -306,6 +306,23 @@ public final class CorpseInfo {
     public static void wakeRagdoll(Object rag) throws ReflectiveOperationException { mWake.invoke(rag); }
 
 
+
+    /** The corpse PixelGore made for a zombie that died as a ragdoll takes over that very ragdoll: it goes on from the pose the body had. */
+    public static boolean giveRagdollToCorpse(Entity corpse, Object rag) {
+        try {
+            if (!initLying() || !artField.getDeclaringClass().isInstance(corpse)) return false;
+            artField.set(corpse, rag);
+            return true;
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            ZombieAIMod.LOGGER.error("[fakedeath] could not give the ragdoll to the corpse: {}", e.toString());
+            return false;
+        }
+    }
+
+    public static boolean isCorpse(Entity e) {
+        try { return initLying() && artField.getDeclaringClass().isInstance(e); } catch (RuntimeException ex) { return false; }
+    }
+
     // ------------------------------------------------------------------------------------------ a living zombie's own ragdoll
     /** Part rotations and positions of a ragdoll, by part name, as its transforms are right now. */
     public static final class RagPose {

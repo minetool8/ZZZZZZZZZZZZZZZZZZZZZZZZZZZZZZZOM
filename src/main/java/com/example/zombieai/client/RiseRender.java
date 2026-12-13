@@ -173,7 +173,7 @@ public final class RiseRender {
         if (msg.equals(sayOnce)) return;
         sayOnce = msg;
         var pl = net.minecraft.client.Minecraft.getInstance().player;
-        if (pl != null) pl.displayClientMessage(net.minecraft.network.chat.Component.literal("[getup build fd3] " + msg), false);
+        if (pl != null) pl.displayClientMessage(net.minecraft.network.chat.Component.literal("[getup build fd7] " + msg), false);
     }
 
     private static void joint(int i, float x, float y, float z, float a, float splay, float roll, float yaw) {

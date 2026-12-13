@@ -181,8 +181,12 @@ public final class ProcPose {
         final int nArmBr = (armBr[0] ? 1 : 0) + (armBr[1] ? 1 : 0), nLegBr = (legBr[0] ? 1 : 0) + (legBr[1] ? 1 : 0), nWork = 2 - nArmBr;
         final int workArm = !armBr[0] ? 0 : !armBr[1] ? 1 : -1;
         final float tempo0 = 0.85F + rng.nextFloat() * 0.35F;                // how strong this zombie is
-        final float tempo = tempo0 * Math.max(0.45F, 1.0F - 0.2F * nArmBr - 0.15F * nLegBr);   // a hurt body is slower
-        final int delay = 6 + rng.nextInt(18);                                // it lies stunned for a moment first
+        // how it was hit / came down (bits 23-27 of the seed, see FakeDeath.CTX_*)
+        final int ctx = (seed >>> 23) & 31;
+        final boolean dazed = (ctx & 1) != 0, winded = (ctx & 2) != 0, hurried = (ctx & 4) != 0;
+        final float tempo = tempo0 * Math.max(0.45F, 1.0F - 0.2F * nArmBr - 0.15F * nLegBr) * (dazed ? 0.9F : 1.0F) * (winded ? 0.88F : 1.0F) * (hurried ? 1.25F : 1.0F);   // a hurt body is slower
+        final int delay0 = 6 + rng.nextInt(18);                               // it lies stunned for a moment first
+        final int delay = hurried ? Math.max(3, delay0 - 5) : delay0 + (dazed ? 22 + (int) (Math.abs(seed % 31)) : 0) + (winded ? 8 : 0);   // dazed: it takes a while to come round
         final float cobra = 14.0F + rng.nextFloat() * 16.0F;                  // how upright the torso gets on straight arms, hips on the floor
         final float fold = -(122.0F + rng.nextFloat() * 28.0F);               // how far it folds over its legs with the hips up
         final float zfEnd = 0.02F + rng.nextFloat() * 0.22F;                  // how close the feet come to the hands
@@ -211,10 +215,11 @@ public final class ProcPose {
         // The limbs do not all start to move at once: each one begins after a moment of its own, and moves at an uneven pace.
         // One limb at a time: first one arm feels for the floor, then the weight shifts, the other arm follows much later, then the
         // legs one after the other, the head last. Which arm / leg leads is different for every zombie (a trapped arm is freed later).
-        final int lead = rng.nextInt(2), legLead = rng.nextInt(2);
+        final int leadR = rng.nextInt(2), legLead = rng.nextInt(2);
+        final int lead = (ctx & 8) != 0 ? 1 : (ctx & 16) != 0 ? 0 : leadR;   // the arm on the side that was not hit moves first
         final int[] armDelay = new int[2], legDelay = new int[2];
         armDelay[lead] = 2 + rng.nextInt(8);
-        armDelay[1 - lead] = armDelay[lead] + 24 + rng.nextInt(22);
+        armDelay[1 - lead] = armDelay[lead] + (hurried ? 12 : 24) + rng.nextInt(22);
         legDelay[legLead] = armDelay[1 - lead] + 12 + rng.nextInt(14);
         legDelay[1 - legLead] = legDelay[legLead] + 14 + rng.nextInt(16);
         final int headDelay = armDelay[lead] + 6 + rng.nextInt(10);
@@ -227,11 +232,20 @@ public final class ProcPose {
         // How heavy this body is (every spring is slower for a heavy one), its own wobble, how hard it has to rest, how far it can reach.
         final float heavy = 0.85F + rng.nextFloat() * 0.30F;
         final Noise nz = new Noise(rng);
-        final int nRest = rng.nextInt(3) + (mask != 0 ? 1 + nArmBr : 0);   // and has to rest more
+        final int nRest = hurried ? 0 : rng.nextInt(3) + (mask != 0 ? 1 + nArmBr : 0) + (dazed ? 1 : 0) + (winded ? 1 : 0);   // and has to rest more
         final float[] restAt = new float[nRest];
         final boolean[] restDone = new boolean[nRest];
         for (int k = 0; k < nRest; k++) restAt[k] = 0.12F + rng.nextFloat() * 0.65F;
-        final float reachK = ARM * (0.92F + 0.06F * rng.nextFloat()) + 0.09F;   // the shoulders never get quite as high as locked straight arms allow
+        final float reachK = ARM * (0.92F + 0.06F * rng.nextFloat()) + 0.09F;
+        // While it lies there it is not dead still: it twitches, an arm, a leg, the head, now and then (more when it is dazed).
+        final int nStir = 2 + rng.nextInt(3) + (dazed ? 2 : 0);
+        final float[] stirT = new float[nStir], stirA = new float[nStir];
+        final int[] stirW = new int[nStir];   // which limb: 0 arm R, 1 arm L, 2 leg R, 3 leg L, 4 head, 5 torso
+        for (int k = 0; k < nStir; k++) {
+            stirT[k] = 5.0F + rng.nextFloat() * Math.max(10.0F, delay + 10);
+            stirA[k] = (rng.nextBoolean() ? 1.0F : -1.0F) * (3.0F + 6.0F * rng.nextFloat()) * (dazed ? 1.5F : 1.0F);
+            stirW[k] = rng.nextInt(6);
+        }   // the shoulders never get quite as high as locked straight arms allow
 
         // the springs that carry the body; their first value is the ragdoll as it lay
         final Spr thS = new Spr(thF), headS = new Spr(headF);
@@ -288,6 +302,10 @@ public final class ProcPose {
             thP += 2.4F * nz.at(0, t) * (0.35F + 0.65F * instab) * ramp * (1.0F - d) * c01(s / 0.2F);
 
             if (crippled) { alP = th0; zf = 0.75F; }   // broken legs push nothing: they trail behind the body
+            if (winded) {   // it has had the wind knocked out of it: it gets up hunched over and breathes hard on the way
+                thP -= 12.0F * Mth.sin(Mth.PI * c01((s - 0.55F) / 0.45F)) * (1.0F - d);
+                thP += 1.5F * Mth.sin(0.35F * t) * c01((s - 0.4F) / 0.3F) * (1.0F - d);
+            }
             float wS = 1.0F - sm((s - (front ? 0.68F : 0.74F)) / 0.14F);
 
             // 3. legs: each is brought to where it can push at its own pace and with its own mass, the feet are planted at zf,
@@ -344,10 +362,20 @@ public final class ProcPose {
             err = Math.max(err, Math.abs(thF - lim) * 0.5F);   // against what the body can do, not what the plan wishes (the floor and the arms limit it)
             hy = Math.max(hy, torsoFloor(thF));
 
+            // twitches while it lies there (they die away as it starts to move)
+            float[] stir = new float[6];
+            float lying = 1.0F - c01(s / 0.06F);
+            if (lying > 0.0F) {
+                for (int k = 0; k < nStir; k++) {
+                    if (t < stirT[k]) continue;
+                    float u = t - stirT[k];
+                    stir[stirW[k]] += stirA[k] * (float) Math.exp(-u / 5.0F) * Mth.sin(0.85F * u) * lying;
+                }
+            }
             RisePose.Out o = new RisePose.Out();
             o.hipY = hy;
             o.hipZ = hz;
-            o.torso = thF;
+            o.torso = thF + stir[5] * 0.3F;
             o.roll = phi;
             RisePose.chain(o);
             hist[t] = thF;
@@ -387,13 +415,13 @@ public final class ProcPose {
                 armD[i] = first ? armF[i] : armDS[i].step(armAboveFloor(armF[i], o.shoulderY[i], armD[i]), 0.4F, 1.0F, 10.0F);
                 // the loaded arms tremble a little with the effort
                 float tremble = armBr[i] ? 0.0F : 0.9F * Mth.sin(0.7F * t + i * 2.6F + phase) * c01(load) * w * ramp;
-                o.arm[i] = armD[i] + tremble;
+                o.arm[i] = armD[i] + tremble + stir[i];
                 o.armSplay[i] = spF[i] + 2.5F * nz.at(8 + i, t) * ramp * (1.0F - d);
                 // an arm that would go through the torso or a leg is turned out of the way, a few degrees per tick
                 float rollNat = side * 3.0F * Mth.sin(0.27F * t + i * 1.7F) * (1.0F - d) * ramp;
                 if (!first) rollF[i] = rollS[i].step(freeRoll(o, i, rollNat), 0.25F, 1.0F, 4.0F);
                 o.armRoll[i] = rollF[i];
-                o.leg[i] = alL[i] + side * 1.8F * Mth.sin(0.21F * t + phase) * (1.0F - d) * ramp;
+                o.leg[i] = alL[i] + side * 1.8F * Mth.sin(0.21F * t + phase) * (1.0F - d) * ramp + stir[2 + i];
                 float lsT = side * (7.0F + 4.0F * Mth.sin(0.15F * t + phase)) * (1.0F - c01((s - 0.45F) / 0.4F));
                 for (int it = 0; it < 20 && side * footX(o, i, lsT) < 0.02F; it++) {      // the legs must not cross: the target is kept apart
                     lsT += side * footX(o, i, lsT + 3.0F) >= side * footX(o, i, lsT - 3.0F) ? 3.0F : -3.0F;
@@ -420,9 +448,9 @@ public final class ProcPose {
             if (t == 0 && !has) { headF = headT; headD = headT; headS.x = headT; headDS.x = headT; }
             if (!first && t >= headDelay) headF = headS.step(headT, 0.12F / heavy, 0.5F, 6.0F);
             headD = first ? headF : headDS.step(RisePose.headClamp(headF, o.neckY), 0.35F, 1.0F, 8.0F);
-            o.head = headD;
-            float yawT = (7.0F * nz.at(3, t) + 4.0F * Mth.sin(0.19F * t + phase)) * (1.0F - d) * ramp;
-            float rollT = (5.0F * nz.at(4, t) + 2.5F * Mth.sin(0.23F * t + phase * 0.7F)) * (1.0F - d) * ramp;
+            o.head = headD + stir[4];
+            float yawT = (7.0F * nz.at(3, t) + 4.0F * Mth.sin(0.19F * t + phase)) * (1.0F - d) * ramp * (dazed ? 1.8F : 1.0F);
+            float rollT = (5.0F * nz.at(4, t) + 2.5F * Mth.sin(0.23F * t + phase * 0.7F)) * (1.0F - d) * ramp * (dazed ? 1.8F : 1.0F);
             if (!first) {
                 o.headYaw = headYawS.stepAngle(yawT, 0.09F / heavy, 0.8F, 5.0F);
                 o.headRoll = headRollS.stepAngle(rollT, 0.09F / heavy, 0.8F, 5.0F);

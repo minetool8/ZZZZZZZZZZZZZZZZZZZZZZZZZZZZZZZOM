@@ -33,6 +33,9 @@ import java.util.Map;
 public final class FakeDeath {
     private FakeDeath() {}
 
+    /** How a zombie came down (bits): they shape its fall, how long it lies and how it gets up (ProcPose reads them from the seed). */
+    public static final int CTX_DAZED = 1, CTX_WINDED = 2, CTX_HURRIED = 4, CTX_RIGHT = 8, CTX_LEFT = 16;
+
     public static final String K_DOWN = "zombieai_fakedown";
     private static final String K_DMG = "zombieai_fdmg";
 
@@ -43,15 +46,22 @@ public final class FakeDeath {
         FakeDeathPacket begin;
         CorpseInfo.RagPose ref;   // the ragdoll right after its first tick (its parts have their poses by then; it has hardly turned yet)
         float scale;
+        int ctx;   // how it was hit (CTX_ flags): decides how long it lies and how it gets up
     }
 
     private static final Map<Mob, State> DOWN = new IdentityHashMap<>();
+
+    /** A zombie that died as a ragdoll: its corpse (made by PixelGore a moment later) takes over the ragdoll. */
+    private static final class Pending {
+        ServerLevel level; Vec3 pos; Object rag; int tries = 12;
+    }
+    private static final java.util.List<Pending> PENDING = new java.util.ArrayList<>();
 
     public static boolean isDown(Mob m) { return DOWN.containsKey(m); }
 
     // ------------------------------------------------------------------------------------------ the trigger
     /** A body hit (not the head) on a zombie. Called from HeadHealth. */
-    public static void onBodyHit(Mob mob, LivingHurtEvent event, float amount) {
+    public static void onBodyHit(Mob mob, LivingHurtEvent event, HitReaction.Hit hit, float amount) {
         if (!ZombieAIConfig.FAKE_DEATH_ENABLED.get() || DOWN.containsKey(mob) || mob.getPersistentData().getBoolean("zombieai_rising")) return;
         if (!(mob.level() instanceof ServerLevel level) || !BodyHeal.available() || !CorpseInfo.fakeAvailable()) return;
         CompoundTag d = mob.getPersistentData();
@@ -60,20 +70,100 @@ public final class FakeDeath {
         if (total < ZombieAIConfig.FAKE_DEATH_DAMAGE.get()) return;
         if (mob.getRandom().nextDouble() >= ZombieAIConfig.FAKE_DEATH_CHANCE.get()) return;
         d.putFloat(K_DMG, 0.0F);
-        // pushed away from whoever hit it, harder for harder hits
-        Entity from = event.getSource().getEntity();
+
+        // How it was hit decides how it goes down: the kind of weapon, where on the body, from which side, how hard.
+        net.minecraft.world.damagesource.DamageSource src = event.getSource();
+        Entity from = src.getEntity();
+        boolean explosion = src.is(net.minecraft.tags.DamageTypeTags.IS_EXPLOSION);
+        boolean projectile = src.getDirectEntity() instanceof net.minecraft.world.entity.projectile.Projectile;
+        boolean melee = !explosion && !projectile && from instanceof net.minecraft.world.entity.LivingEntity;
+        double h = hit != null ? hit.h() : 0.5;                       // 0 feet .. 1 head
         double dx = from != null ? mob.getX() - from.getX() : mob.getRandom().nextGaussian();
         double dz = from != null ? mob.getZ() - from.getZ() : mob.getRandom().nextGaussian();
+        if (explosion && src.getSourcePosition() != null) { dx = mob.getX() - src.getSourcePosition().x; dz = mob.getZ() - src.getSourcePosition().z; }
         double len = Math.max(1.0E-4, Math.hypot(dx, dz));
-        double speed = 0.08 + 0.30 * Math.min(1.0, amount / 14.0);
-        final Vec3 vel = new Vec3(dx / len * speed, 0.06, dz / len * speed);
-        final double spin = (mob.getRandom().nextDouble() - 0.5) * 0.4;
-        level.getServer().execute(() -> begin(mob, vel, spin));
+        double force = Math.min(1.0, amount / 14.0);
+        double speed = 0.06 + 0.30 * force;
+        double up = 0.05;
+        if (explosion) { speed *= 1.8; up = 0.30 + 0.25 * force; }               // blown off its feet
+        else if (melee) speed *= 0.6;                                            // a blow pushes less than a bullet punches
+        if (h < 0.4) { speed *= 0.6; up += 0.10; }                               // hit low: the legs go from under it, it drops and tumbles
+        else if (h < 0.75) speed *= 1.2;                                         // hit in the chest: thrown back
+        int ctx = 0;
+        if (explosion || amount >= 16.0F) ctx |= CTX_DAZED;
+        if (h >= 0.4 && h < 0.75 && amount >= 5.0F) ctx |= CTX_WINDED;
+        if (melee && amount < 6.0F) ctx |= CTX_HURRIED;
+        if (hit != null && Math.abs(hit.lateral()) > 0.08) ctx |= hit.lateral() > 0.0 ? CTX_RIGHT : CTX_LEFT;
+        // a hit off the middle of the body spins it (the further from the centre and the harder, the more)
+        double side = hit != null ? Math.signum(hit.lateral()) : 0.0;
+        final double spin = (side != 0.0 ? side : (mob.getRandom().nextBoolean() ? 1.0 : -1.0)) * (0.08 + 0.35 * Math.abs(h - 0.45) * (0.5 + force));
+        final Vec3 vel = new Vec3(dx / len * speed, up, dz / len * speed);
+        final int fctx = ctx;
+        level.getServer().execute(() -> begin(mob, vel, spin, fctx));
+    }
+
+    // half sizes of the parts of a standing zombie (right, up, front), blocks
+    private static final String[] PART_NAMES = {"HEAD", "TORSO", "RIGHT_ARM", "LEFT_ARM", "RIGHT_LEG", "LEFT_LEG"};
+    private static final double[][] HALF = {{0.25, 0.25, 0.25}, {0.25, 0.375, 0.125}, {0.125, 0.375, 0.125}, {0.125, 0.375, 0.125}, {0.125, 0.375, 0.125}, {0.125, 0.375, 0.125}};
+
+    /**
+     * Which part of the lying ragdoll a line of fire meets first: 1 = the head (it wins a tie), 0 = the rest of the body, -1 = none.
+     * The head is wherever the ragdoll's head is, not at the top of the hitbox.
+     */
+    public static int zone(Mob mob, Vec3 from, Vec3 to) {
+        State st = DOWN.get(mob);
+        if (st == null) return -1;
+        try {
+            CorpseInfo.RagPose cur = CorpseInfo.poseOf(st.rag);
+            double yr = Math.toRadians(st.yaw);
+            Vec3[] base = {new Vec3(-Math.cos(yr), 0.0, -Math.sin(yr)), new Vec3(0.0, 1.0, 0.0), new Vec3(-Math.sin(yr), 0.0, Math.cos(yr))};
+            double best = Double.MAX_VALUE;
+            int zone = -1;
+            for (int i = 0; i < PART_NAMES.length; i++) {
+                Vec3 c = cur.pos.get(PART_NAMES[i]);
+                org.joml.Quaternionf q = cur.rot.get(PART_NAMES[i]), q0 = st.ref.rot.get(PART_NAMES[i]);
+                if (c == null || q == null || q0 == null) continue;
+                org.joml.Quaternionf d = new org.joml.Quaternionf(q).mul(new org.joml.Quaternionf(q0).invert());
+                Vec3[] ax = new Vec3[3];
+                for (int k = 0; k < 3; k++) {
+                    org.joml.Vector3f v = d.transform(new org.joml.Vector3f((float) base[k].x, (float) base[k].y, (float) base[k].z));
+                    ax[k] = new Vec3(v.x, v.y, v.z);
+                }
+                double sc = st.scale > 0.0F ? st.scale : 1.0;
+                double t = obb(c, ax, new double[]{HALF[i][0] * sc + 0.03, HALF[i][1] * sc + 0.03, HALF[i][2] * sc + 0.03}, from, to);
+                if (Double.isNaN(t)) continue;
+                if (t < best - 0.06 || (i == 0 && t < best + 0.06)) { best = Math.min(best, t); zone = i == 0 ? 1 : 0; }
+            }
+            return zone;
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            return -1;
+        }
+    }
+
+    /** Where the segment a->b enters an oriented box (centre c, axes ax, half sizes h), as a distance from a; NaN = no hit. */
+    private static double obb(Vec3 c, Vec3[] ax, double[] h, Vec3 a, Vec3 b) {
+        Vec3 d = b.subtract(a), p = c.subtract(a);
+        double tmin = 0.0, tmax = 1.0;
+        for (int k = 0; k < 3; k++) {
+            double e = ax[k].dot(p), f = ax[k].dot(d);
+            if (Math.abs(f) > 1.0E-9) {
+                double t1 = (e - h[k]) / f, t2 = (e + h[k]) / f;
+                if (t1 > t2) { double x = t1; t1 = t2; t2 = x; }
+                tmin = Math.max(tmin, t1);
+                tmax = Math.min(tmax, t2);
+                if (tmin > tmax) return Double.NaN;
+            } else if (Math.abs(e) > h[k]) {
+                return Double.NaN;
+            }
+        }
+        return tmin * d.length();
     }
 
     // ------------------------------------------------------------------------------------------ down
     /** The zombie falls as a ragdoll (the same entity). */
-    public static boolean begin(Mob mob, Vec3 velocity, double spin) {
+    public static boolean begin(Mob mob, Vec3 velocity, double spin) { return begin(mob, velocity, spin, 0); }
+
+    public static boolean begin(Mob mob, Vec3 velocity, double spin, int ctx) {
         if (!(mob.level() instanceof ServerLevel level) || DOWN.containsKey(mob) || !mob.isAlive()) return false;
         try {
             Object body = BodyHeal.bodyOf(mob);
@@ -88,6 +178,7 @@ public final class FakeDeath {
             Vec3 c1 = first != null ? (Vec3) first[0] : center;
             CompoundTag ref = CorpseInfo.encodePose(rag, c1);
             State st = new State();
+            st.ctx = ctx;
             st.ref = CorpseInfo.poseOf(rag);
             st.scale = (float) BodyBox.scaleOf(mob);
             ZombieAIMod.LOGGER.info("[fakedeath] standing pose of the ragdoll (offsets from its centre): {}", describe(st.ref, c1));
@@ -96,8 +187,9 @@ public final class FakeDeath {
             long now = level.getGameTime();
             int min = ZombieAIConfig.FAKE_DEATH_MIN_SECONDS.get(), max = Math.max(min, ZombieAIConfig.FAKE_DEATH_MAX_SECONDS.get());
             st.start = now;
-            st.wakeAt = now + 20L * (min + mob.getRandom().nextInt(max - min + 1));
-            st.maxAt = now + 20L * max + 100L;
+            double lie = (ctx & CTX_DAZED) != 0 ? 1.6 : (ctx & CTX_HURRIED) != 0 ? 0.55 : (ctx & CTX_WINDED) != 0 ? 1.2 : 1.0;   // stunned lies longer, a light knock gets up soon
+            st.wakeAt = now + Math.round(20L * (min + mob.getRandom().nextInt(max - min + 1)) * lie);
+            st.maxAt = now + Math.round(20L * max * lie) + 100L;
             st.begin = new FakeDeathPacket(mob.getId(), FakeDeathPacket.BEGIN, c1.x, c1.y, c1.z, ref.getInt("Mask"), ref.getIntArray("Data"),
                     mob.getX(), mob.getY(), mob.getZ(), yaw, (float) BodyBox.scaleOf(mob));
             DOWN.put(mob, st);
@@ -130,6 +222,20 @@ public final class FakeDeath {
 
     @SubscribeEvent
     public static void onLevelTick(TickEvent.LevelTickEvent e) {
+        if (e.phase == TickEvent.Phase.END && e.level instanceof ServerLevel lv0 && !PENDING.isEmpty()) {
+            PENDING.removeIf(pd -> {
+                if (pd.level != lv0) return false;
+                Entity best = null;
+                for (Entity c : lv0.getEntities((Entity) null, new AABB(pd.pos, pd.pos).inflate(4.0), CorpseInfo::isCorpse)) {
+                    if (c.tickCount < 40 && (best == null || c.distanceToSqr(pd.pos) < best.distanceToSqr(pd.pos))) best = c;
+                }
+                if (best != null && CorpseInfo.giveRagdollToCorpse(best, pd.rag)) {
+                    ZombieAIMod.LOGGER.info("[fakedeath] the corpse carries on from the ragdoll pose the zombie died in");
+                    return true;
+                }
+                return --pd.tries <= 0;
+            });
+        }
         if (e.phase != TickEvent.Phase.END || !(e.level instanceof ServerLevel level) || DOWN.isEmpty()) return;
         long now = level.getGameTime();
         for (Map.Entry<Mob, State> en : new java.util.ArrayList<>(DOWN.entrySet())) {
@@ -197,7 +303,7 @@ public final class FakeDeath {
             ZombieAIMod.LOGGER.error("[fakedeath] could not read the ragdoll for the get-up: {}", ex.toString());
         }
         release(mob, true);
-        com.example.zombieai.ai.UndreadEvents.startRise(mob, variant, roll, limbs, hip, yaw, mask);
+        com.example.zombieai.ai.UndreadEvents.startRise(mob, variant, roll, limbs, hip, yaw, mask | (st.ctx << 4));
         ZombieAIMod.LOGGER.info("[fakedeath] the zombie gets up from its ragdoll pose (variant {}, limbs {}, broken limbs mask {})", variant, limbs == null ? "NOT READ" : "read", Integer.toBinaryString(mask));
     }
 
@@ -211,7 +317,14 @@ public final class FakeDeath {
 
     @SubscribeEvent(priority = EventPriority.HIGHEST, receiveCanceled = true)
     public static void onDeath(LivingDeathEvent e) {
-        if (e.getEntity() instanceof Mob mob && DOWN.containsKey(mob)) release(mob, false);   // killed (a head kill is permanent)
+        if (e.getEntity() instanceof Mob mob && DOWN.containsKey(mob) && mob.level() instanceof ServerLevel level) {
+            // killed while down (a head kill is permanent): PixelGore makes the corpse now; it gets this ragdoll, so the body does not
+            // stand up for a moment and fall again but lies on exactly as it was
+            Pending pd = new Pending();
+            pd.level = level; pd.pos = mob.position(); pd.rag = DOWN.get(mob).rag;
+            PENDING.add(pd);
+            release(mob, false);
+        }
     }
 
     /** After a restart the ragdoll is gone: a zombie that was down simply stands again. */

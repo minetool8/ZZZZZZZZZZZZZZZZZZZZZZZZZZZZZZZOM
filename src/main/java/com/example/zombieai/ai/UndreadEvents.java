@@ -288,7 +288,7 @@ public final class UndreadEvents {
      */
     public static boolean startLiveRise(Mob mob, int variant) {
         if (!(mob.level() instanceof ServerLevel level) || RISING.containsKey(mob)) return false;
-        if (ZombieAIConfig.PROCEDURAL_GETUP.get() && variant == RiseMath.STOMACH) variant = RiseMath.PROC_FRONT;   // a crawler lies on its stomach
+        if (variant == RiseMath.STOMACH) variant = RiseMath.PROC_FRONT;   // a crawler lies on its stomach
         final int seed = level.getRandom().nextInt();
         final int total = RiseMath.isProcedural(variant) ? ProcPose.plan(variant == RiseMath.PROC_FRONT, 0.0F, seed, null, false).total() : RiseMath.total(variant);
         RiseState st = new RiseState();
@@ -311,9 +311,10 @@ public final class UndreadEvents {
      * A fake-dead zombie (its own PixelGore ragdoll, see FakeDeath) gets up: the SAME entity is put where its hips lie, turned the way
      * its body lies, and the procedural get-up starts from the limb angles the ragdoll had in its last tick.
      */
-    public static boolean startRise(Mob mob, int variant, float roll, float[] limbs, net.minecraft.world.phys.Vec3 hip, float yaw, int brokenMask) {
+    public static boolean startRise(Mob mob, int variant, float roll, float[] limbs, net.minecraft.world.phys.Vec3 hip, float yaw, int packed) {
         if (!(mob.level() instanceof ServerLevel level) || RISING.containsKey(mob)) return false;
-        final int seed = (level.getRandom().nextInt() & 0x0FFFFFFF) | ((brokenMask & 15) << 28);   // the top 4 bits: which limbs are broken (arms 0,1, legs 2,3)
+        // the seed carries what the get-up has to know: bits 28-31 which limbs are broken (arms 0,1, legs 2,3), bits 23-27 how it was hit
+        final int seed = (level.getRandom().nextInt() & 0x007FFFFF) | ((packed & 15) << 28) | (((packed >> 4) & 31) << 23);
         final float[] fl = ProcPose.quantize(limbs);
         final float fr = Math.round(Math.max(-254.0F, Math.min(254.0F, roll)) / 2.0F) * 2.0F;
         double x = mob.getX(), y = mob.getY(), z = mob.getZ();
@@ -492,9 +493,9 @@ public final class UndreadEvents {
         }
 
         // A body that gets up without broken legs works out how (ProcPose) from the way it lies, unless that is switched off.
-        if (ZombieAIConfig.PROCEDURAL_GETUP.get() && (variant == RiseMath.NORMAL || variant == RiseMath.STOMACH)) {
+        if (variant == RiseMath.NORMAL || variant == RiseMath.STOMACH) {
             variant = variant == RiseMath.STOMACH ? RiseMath.PROC_FRONT : RiseMath.PROC_BACK;
-        } else if (ZombieAIConfig.PROCEDURAL_GETUP.get() && RiseMath.broken(variant)) {
+        } else if (RiseMath.broken(variant)) {
             variant = RiseMath.PROC_BROKEN;   // broken legs: no prepared animation either, the body is dragged up on its arms from the way it lies
         }
 

@@ -61,7 +61,7 @@ public final class HeadStagger {
         if (hit == null || !ZombieScale.applies(mob)) return;
         float amount = event.getAmount();
         if (amount <= 0.0F || mob.getHealth() - amount <= 0.0F) return;   // only when the zombie survives
-        trigger(mob, hit);
+        trigger(mob, hit, amount);
     }
 
     private static boolean canReact(Mob mob) {
@@ -75,11 +75,11 @@ public final class HeadStagger {
         return !active(mob);
     }
 
-    private static void trigger(Mob mob, HitReaction.Hit hit) {
+    private static void trigger(Mob mob, HitReaction.Hit hit, float amount) {
         if (!canReact(mob)) return;
         boolean fall = mob.getRandom().nextDouble() < ZombieAIConfig.HEAD_FALL_CHANCE.get();
         HitDirection dir = HitDirection.of(hit);   // from the right / left / behind, or DEFAULT (front / not sure)
-        begin(mob, hit, dir, fall);
+        begin(mob, hit, dir, fall, amount);
     }
 
     /**
@@ -93,11 +93,24 @@ public final class HeadStagger {
         net.minecraft.server.MinecraftServer srv = mob.getServer();
         if (srv == null) return;
         srv.tell(new net.minecraft.server.TickTask(srv.getTickCount() + 5, () -> {
-            if (mob.isAlive()) begin(mob, hit, dir, fall);
+            if (mob.isAlive()) begin(mob, hit, dir, fall, 8.0F);
         }));
     }
 
-    private static void begin(Mob mob, HitReaction.Hit hit, HitDirection dir, boolean fall) {
+    private static void begin(Mob mob, HitReaction.Hit hit, HitDirection dir, boolean fall, float amount) {
+        if (fall) {
+            // No scripted fall any more: the zombie goes down as a physics ragdoll (the same entity), pushed the way the shot travelled,
+            // and gets up from wherever it lies. Only when that is impossible (no PixelGore) does it just stagger.
+            double rad0 = Math.toRadians(mob.yBodyRot);
+            double fx0 = -Math.sin(rad0), fz0 = Math.cos(rad0), rx0 = -Math.cos(rad0), rz0 = -Math.sin(rad0);
+            double dx0 = fx0 * hit.dF() + rx0 * hit.dR(), dz0 = fz0 * hit.dF() + rz0 * hit.dR();
+            double len0 = Math.sqrt(dx0 * dx0 + dz0 * dz0);
+            if (len0 < 1.0E-3) { dx0 = -fx0; dz0 = -fz0; len0 = 1.0; }
+            double v0 = 0.16 + 0.10 * mob.getRandom().nextDouble();
+            double spin0 = (hit.dR() != 0.0 ? Math.signum(hit.dR()) : (mob.getRandom().nextBoolean() ? 1.0 : -1.0)) * (0.2 + 0.2 * mob.getRandom().nextDouble());
+            if (FakeDeath.begin(mob, new net.minecraft.world.phys.Vec3(dx0 / len0 * v0, 0.07, dz0 / len0 * v0), spin0, FakeDeath.CTX_DAZED)) return;
+            fall = false;
+        }
         State st = new State();
         st.start = mob.level().getGameTime();
         st.variant = dir.fallVariant();
@@ -122,7 +135,8 @@ public final class HeadStagger {
                     new RisePacket(mob.getId(), RiseMath.total(st.variant), st.variant, 0.0F, 0, null, true));
         } else {
             ZombieNet.sendToTracking(mob, new HitReactPacket(mob.getId(), HitReactPacket.KIND_STAGGER,
-                    (float) Math.max(-1.0, Math.min(1.0, hit.dR())), (float) hit.dF(), (float) dir.ordinal()));   // twistBack = which variation
+                    (float) Math.max(-1.0, Math.min(1.0, hit.dR())), (float) hit.dF(), (float) dir.ordinal(),
+                    (float) hit.h(), (float) hit.lateral(), amount));   // where the bullet hit and how hard: the client works the reaction out from them
         }
     }
 
