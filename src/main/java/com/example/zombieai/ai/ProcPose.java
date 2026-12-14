@@ -180,7 +180,7 @@ public final class ProcPose {
         final boolean[] armBr = {(mask & 1) != 0, (mask & 2) != 0}, legBr = {(mask & 4) != 0, (mask & 8) != 0};
         final int nArmBr = (armBr[0] ? 1 : 0) + (armBr[1] ? 1 : 0), nLegBr = (legBr[0] ? 1 : 0) + (legBr[1] ? 1 : 0), nWork = 2 - nArmBr;
         final int workArm = !armBr[0] ? 0 : !armBr[1] ? 1 : -1;
-        final float tempo0 = 0.85F + rng.nextFloat() * 0.35F;                // how strong this zombie is
+        final float tempo0 = 0.75F + rng.nextFloat() * 0.55F;                // how strong this zombie is
         // how it was hit / came down (bits 23-27 of the seed, see FakeDeath.CTX_*)
         final int ctx = (seed >>> 23) & 31;
         final boolean dazed = (ctx & 1) != 0, winded = (ctx & 2) != 0, hurried = (ctx & 4) != 0;
@@ -245,7 +245,17 @@ public final class ProcPose {
             stirT[k] = 5.0F + rng.nextFloat() * Math.max(10.0F, delay + 10);
             stirA[k] = (rng.nextBoolean() ? 1.0F : -1.0F) * (3.0F + 6.0F * rng.nextFloat()) * (dazed ? 1.5F : 1.0F);
             stirW[k] = rng.nextInt(6);
-        }   // the shoulders never get quite as high as locked straight arms allow
+        }
+        // Its manner (all from the seed, so every zombie has its own): how creepy it moves.
+        final float creep = rng.nextFloat();
+        final int nFreeze = creep > 0.35F ? 1 + rng.nextInt(3) : rng.nextInt(2);        // it stops dead in the middle of the effort, then lurches on
+        final float[] freezeAt = new float[nFreeze];
+        final int[] freezeLen = new int[nFreeze];
+        final boolean[] freezeDone = new boolean[nFreeze];
+        for (int k = 0; k < nFreeze; k++) { freezeAt[k] = 0.12F + rng.nextFloat() * 0.72F; freezeLen[k] = 3 + rng.nextInt(5); }
+        final float cock = (rng.nextFloat() - 0.5F) * 2.0F * (5.0F + 11.0F * creep);    // the head sits cocked to one side
+        final float spider = creep > 0.7F ? 7.0F + 9.0F * rng.nextFloat() : 0.0F;       // the arms splay out wide, like a spider's
+        int freeze = 0, burst = 0;   // the shoulders never get quite as high as locked straight arms allow
 
         // the springs that carry the body; their first value is the ragdoll as it lay
         final Spr thS = new Spr(thF), headS = new Spr(headF);
@@ -396,7 +406,7 @@ public final class ProcPose {
                         + 4.0F * nz.at(6 + i, t) * ramp * (1.0F - d);
                 tgtH[i][t] = armBr[i] ? planted : Mth.lerp(w, free, planted);   // a broken arm only lies / hangs where it falls
                 float target = tgtH[i][Math.max(0, t - armLag[i])];
-                float off = (5.0F + 4.0F * Mth.sin(0.2F * t + phase + i)) * (1.0F - d);   // a few degrees OUT from the body, never in
+                float off = (5.0F + 4.0F * Mth.sin(0.2F * t + phase + i) + spider * w) * (1.0F - d);   // a few degrees OUT from the body, never in
                 float spFree = -side * off;                                  // an arm that points forward turns outward with a negative splay for the right one
                 float spT = armBr[i] ? spFree : lerpAngle(w, spFree, handsBehind ? 180.0F + side * off : spFree);   // pointing backward the sign is the other way round
                 if (t == 0 && !has) {   // a tidy start: the arms lie on the floor beside the body, not in it
@@ -450,7 +460,7 @@ public final class ProcPose {
             headD = first ? headF : headDS.step(RisePose.headClamp(headF, o.neckY), 0.35F, 1.0F, 8.0F);
             o.head = headD + stir[4];
             float yawT = (7.0F * nz.at(3, t) + 4.0F * Mth.sin(0.19F * t + phase)) * (1.0F - d) * ramp * (dazed ? 1.8F : 1.0F);
-            float rollT = (5.0F * nz.at(4, t) + 2.5F * Mth.sin(0.23F * t + phase * 0.7F)) * (1.0F - d) * ramp * (dazed ? 1.8F : 1.0F);
+            float rollT = (5.0F * nz.at(4, t) + 2.5F * Mth.sin(0.23F * t + phase * 0.7F)) * (1.0F - d) * ramp * (dazed ? 1.8F : 1.0F) + cock * ramp * (1.0F - c01((s - 0.75F) / 0.25F));
             if (!first) {
                 o.headYaw = headYawS.stepAngle(yawT, 0.09F / heavy, 0.8F, 5.0F);
                 o.headRoll = headRollS.stepAngle(rollT, 0.09F / heavy, 0.8F, 5.0F);
@@ -490,6 +500,11 @@ public final class ProcPose {
             }
             if (slip > 0.0F) { s -= 0.0055F; slip -= 1.0F; rate *= 0.3F; }
             if (rest > 0.0F) { rest -= 1.0F; rate *= 0.15F; }
+            for (int k = 0; k < nFreeze; k++) {
+                if (!freezeDone[k] && s >= freezeAt[k]) { freezeDone[k] = true; freeze = freezeLen[k]; burst = 6; }
+            }
+            if (freeze > 0) { freeze--; rate = 0.0F; }                                     // stopped dead
+            else if (burst > 0) { burst--; rate *= 2.3F; }                                 // and then it lurches on
             prevS = s;
             s = Math.min(c01(s + rate), sMax);
             // the body answers every new effort: when the arms take the weight at a new stage the torso is pressed, and it rebounds
@@ -504,7 +519,7 @@ public final class ProcPose {
                     if (standT > 26 && Math.abs(thS.v) < 0.2F && Math.abs(armS[0].v) < 0.4F && Math.abs(armS[1].v) < 0.4F && Math.abs(phi) < 0.1F) break;
                 }
             } else if (s >= 1.0F) {
-                if (standT == 0) { thS.v += 1.8F; armS[0].v += 3.0F; armS[1].v += 2.2F; headS.v -= 1.2F; }
+                if (standT == 0) { float lu = 0.7F + 1.1F * creep; thS.v += 1.8F * lu; armS[0].v += 3.0F * lu; armS[1].v += 2.2F * lu; headS.v -= 1.2F * lu; }
                 standT++;
                 boolean still = Math.abs(thS.x) < 0.8F && Math.abs(thS.v) < 0.2F && Math.abs(alF) < 0.8F && Math.abs(phi) < 0.1F
                         && Math.abs(armS[0].v) < 0.4F && Math.abs(armS[1].v) < 0.4F && Math.abs(headS.v) < 0.35F;

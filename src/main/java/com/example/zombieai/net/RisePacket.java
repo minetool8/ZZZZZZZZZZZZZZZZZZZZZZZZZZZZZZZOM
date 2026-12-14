@@ -20,6 +20,9 @@ public class RisePacket {
     public final float[] limbs;
     /** True when the get-up starts from the zombie's own live body (a crawler, a headshot fall): the first ticks fade in from the pose it is drawn in. */
     public final boolean live;
+    /** Where the zombie is drawn from the first frame and the yaw it is drawn with (so the client's own smoothing of position / rotation cannot slide or spin it); NaN = not given. */
+    public final double ox, oy, oz;
+    public final float yaw;
 
     public RisePacket(int entityId, int ticks, int variant) {
         this(entityId, ticks, variant, 0.0F);
@@ -38,6 +41,11 @@ public class RisePacket {
     }
 
     public RisePacket(int entityId, int ticks, int variant, float roll, int seed, float[] limbs, boolean live) {
+        this(entityId, ticks, variant, roll, seed, limbs, live, Double.NaN, 0.0, 0.0, 0.0F);
+    }
+
+    public RisePacket(int entityId, int ticks, int variant, float roll, int seed, float[] limbs, boolean live, double ox, double oy, double oz, float yaw) {
+        this.ox = ox; this.oy = oy; this.oz = oz; this.yaw = yaw;
         this.live = live;
         this.limbs = limbs;
         this.seed = seed;
@@ -57,6 +65,9 @@ public class RisePacket {
         buf.writeByte(n);
         for (int i = 0; i < n; i++) buf.writeByte(Math.max(-127, Math.min(127, Math.round(p.limbs[i] / 2.0F))));   // 2 degree steps
         buf.writeBoolean(p.live);
+        boolean has = !Double.isNaN(p.ox);
+        buf.writeBoolean(has);
+        if (has) { buf.writeDouble(p.ox); buf.writeDouble(p.oy); buf.writeDouble(p.oz); buf.writeFloat(p.yaw); }
     }
 
     public static RisePacket decode(FriendlyByteBuf buf) {
@@ -68,7 +79,9 @@ public class RisePacket {
             limbs = new float[n];
             for (int i = 0; i < n; i++) limbs[i] = buf.readByte() * 2.0F;
         }
-        return new RisePacket(id, ticks, variant, roll, seed, limbs, buf.readBoolean());
+        boolean live = buf.readBoolean();
+        if (buf.readBoolean()) return new RisePacket(id, ticks, variant, roll, seed, limbs, live, buf.readDouble(), buf.readDouble(), buf.readDouble(), buf.readFloat());
+        return new RisePacket(id, ticks, variant, roll, seed, limbs, live);
     }
 
     public static void handle(RisePacket p, Supplier<NetworkEvent.Context> ctx) {

@@ -19,7 +19,7 @@ import java.util.Map;
 public final class RiseClient {
     private RiseClient() {}
 
-    private static final class Rise { long start; int total, variant, seed; double x, z; float roll; float[] limbs; boolean live; }
+    private static final class Rise { long start; int total, variant, seed; double x, z; float roll; float[] limbs; boolean live; double ox, oy, oz; float yaw; boolean hasOrigin; }
     private static final Map<Integer, Rise> MAP = new HashMap<>();
 
     public static void accept(RisePacket p) {
@@ -33,12 +33,14 @@ public final class RiseClient {
         r.limbs = p.limbs;
         r.live = p.live;
         r.roll = p.roll;
+        r.hasOrigin = !Double.isNaN(p.ox);
+        if (r.hasOrigin) { r.ox = p.ox; r.oy = p.oy; r.oz = p.oz; r.yaw = p.yaw; }
         var e = mc.level.getEntity(p.entityId);
         if (e != null) { r.x = e.getX(); r.z = e.getZ(); }
         if (MAP.size() > 64) MAP.clear();
         MAP.put(p.entityId, r);
         if (mc.player != null) {
-            mc.player.displayClientMessage(net.minecraft.network.chat.Component.literal("[getup build fd7] variant " + r.variant
+            mc.player.displayClientMessage(net.minecraft.network.chat.Component.literal("[getup build fd9] variant " + r.variant
                     + (r.limbs == null ? ", NO ragdoll limbs (tidy start)" : ", ragdoll limbs received") + ", roll " + Math.round(r.roll)
                     + ", " + r.total + " ticks" + (r.live ? ", from live body" : "")), false);
         }
@@ -59,6 +61,9 @@ public final class RiseClient {
         public boolean live;  // starts from the zombie's own live body: fade in from the pose it is drawn in
         public int total;     // ticks in all
         public boolean hold;  // the last pose is held (broken legs), no fade out
+        public boolean hasOrigin;
+        public double ox, oy, oz;   // where the server put the zombie for this get-up
+        public float yaw;
         public float moved;   // blocks the entity has really moved since the start (it crawls forward on the server)
     }
 
@@ -79,6 +84,7 @@ public final class RiseClient {
         o.roll = r.roll;
         o.seed = r.seed;
         o.limbs = r.limbs;
+        o.hasOrigin = r.hasOrigin; o.ox = r.ox; o.oy = r.oy; o.oz = r.oz; o.yaw = r.yaw;
         o.live = r.live;
         o.total = r.total;
         o.hold = RiseMath.broken(r.variant);

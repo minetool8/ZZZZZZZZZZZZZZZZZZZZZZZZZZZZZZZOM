@@ -32,18 +32,35 @@ public final class FakeDeathClient {
         int[] cur, prev;
         int curMask, prevMask;
         Vec3 curC, prevC;
-        long updTick;
+        long updTick, beginTick, endTick;
         float yaw0;
     }
 
     private static final Map<Integer, Ragdoll> MAP = new HashMap<>();
+    private static final Map<Integer, Ragdoll> ENDED = new HashMap<>();   // the ragdoll that just ended: the get-up fades out of its last pose
+
+    /** The yaw the ragdoll was made with (the zombie is drawn with it all the time it lies there). */
+    public static float yaw(LivingEntity e) { Ragdoll r = MAP.get(e.getId()); return r == null ? e.yBodyRot : r.yaw0; }
+
+    /** 0..1: how far the fall has come (the first ticks fade in from the pose the zombie was drawn in standing). */
+    public static float fallIn(LivingEntity e, float pt) {
+        Ragdoll r = MAP.get(e.getId());
+        Minecraft mc = Minecraft.getInstance();
+        if (r == null || mc.level == null) return 1.0F;
+        float u = (mc.level.getGameTime() - r.beginTick + pt) / 5.0F;
+        return u >= 1.0F ? 1.0F : u * u * (3.0F - 2.0F * u);
+    }
 
     public static boolean active(LivingEntity e) { return !MAP.isEmpty() && MAP.containsKey(e.getId()); }
 
     public static void accept(FakeDeathPacket p) {
         Minecraft mc = Minecraft.getInstance();
         if (mc.level == null) return;
-        if (p.type == FakeDeathPacket.END) { MAP.remove(p.entityId); return; }
+        if (p.type == FakeDeathPacket.END) {
+            Ragdoll done = MAP.remove(p.entityId);
+            if (done != null) { done.endTick = mc.level.getGameTime(); if (ENDED.size() > 32) ENDED.clear(); ENDED.put(p.entityId, done); }
+            return;
+        }
         Vec3 c = new Vec3(p.cx, p.cy, p.cz);
         Ragdoll r = MAP.get(p.entityId);
         if (p.type == FakeDeathPacket.BEGIN) {
@@ -69,6 +86,7 @@ public final class FakeDeathClient {
                 Vec3 neck = feet.add(0.0, 1.5 * p.scale, 0.0).subtract(centre0);
                 r.neckOff[o] = jw.subtract(neck);
             }
+            if (fresh) { r.beginTick = mc.level.getGameTime(); }
             if (fresh) { r.cur = p.data; r.curMask = p.mask; r.curC = c; r.prev = p.data; r.prevMask = p.mask; r.prevC = c; r.updTick = mc.level.getGameTime(); }
             MAP.put(p.entityId, r);
             return;
@@ -103,7 +121,22 @@ public final class FakeDeathClient {
         Minecraft mc = Minecraft.getInstance();
         if (r == null || r.cur == null || mc.level == null) return false;
         float a = Mth.clamp((float) (mc.level.getGameTime() - r.updTick) + pt, 0.0F, 1.0F);
-        Vec3 origin = e.getPosition(pt);
+        return fillFrom(r, a, e.getPosition(pt), bodyYaw, sc, out);
+    }
+
+    /**
+     * The last pose of a ragdoll that has just ended, in the terms of the get-up that follows it (its origin and yaw): the get-up blends
+     * from it over its first ticks, so that what was drawn a tick ago and what is drawn now can never be far apart.
+     */
+    public static boolean fillEnded(LivingEntity e, Vec3 origin, float bodyYaw, float sc, float[][] out) {
+        Ragdoll r = ENDED.get(e.getId());
+        Minecraft mc = Minecraft.getInstance();
+        if (r == null || r.cur == null || mc.level == null) return false;
+        if (mc.level.getGameTime() - r.endTick > 12) { ENDED.remove(e.getId()); return false; }
+        return fillFrom(r, 1.0F, origin, bodyYaw, sc, out);
+    }
+
+    private static boolean fillFrom(Ragdoll r, float a, Vec3 origin, float bodyYaw, float sc, float[][] out) {
         double yr = Math.toRadians(bodyYaw);
         double rx = -Math.cos(yr), rz = -Math.sin(yr), bx = Math.sin(yr), bz = -Math.cos(yr);
         Vector3f[] axis = {new Vector3f((float) rx, 0.0F, (float) rz), new Vector3f(0.0F, 1.0F, 0.0F), new Vector3f((float) bx, 0.0F, (float) bz)};

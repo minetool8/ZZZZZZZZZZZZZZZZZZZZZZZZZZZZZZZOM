@@ -345,7 +345,7 @@ public final class UndreadEvents {
         mob.getPersistentData().putBoolean(K_RISING, true);
         mob.getNavigation().stop();
         com.example.zombieai.net.ZombieNet.CHANNEL.send(net.minecraftforge.network.PacketDistributor.TRACKING_ENTITY.with(() -> mob),
-                new com.example.zombieai.net.RisePacket(mob.getId(), total, variant, fr, seed, fl, false));
+                new com.example.zombieai.net.RisePacket(mob.getId(), total, variant, fr, seed, fl, false, x, y, z, yaw));   // the exact place and yaw: drawn there from the first frame
         return true;
     }
 

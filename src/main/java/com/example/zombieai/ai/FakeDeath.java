@@ -46,6 +46,8 @@ public final class FakeDeath {
         FakeDeathPacket begin;
         CorpseInfo.RagPose ref;   // the ragdoll right after its first tick (its parts have their poses by then; it has hardly turned yet)
         float scale;
+        Vec3 c1;   // the ragdoll's centre when its reference pose was taken
+        int pushed;
         int ctx;   // how it was hit (CTX_ flags): decides how long it lies and how it gets up
     }
 
@@ -111,14 +113,20 @@ public final class FakeDeath {
      * The head is wherever the ragdoll's head is, not at the top of the hitbox.
      */
     public static int zone(Mob mob, Vec3 from, Vec3 to) {
+        double[] t = trace(mob, from, to);
+        return t == null ? -1 : (t[0] == 0 ? 1 : 0);
+    }
+
+    /** {part (0 head, 1 torso, 2/3 arms, 4/5 legs), distance from `from`} of the first part of the lying ragdoll the segment meets, or null. */
+    private static double[] trace(Mob mob, Vec3 from, Vec3 to) {
         State st = DOWN.get(mob);
-        if (st == null) return -1;
+        if (st == null) return null;
         try {
             CorpseInfo.RagPose cur = CorpseInfo.poseOf(st.rag);
             double yr = Math.toRadians(st.yaw);
             Vec3[] base = {new Vec3(-Math.cos(yr), 0.0, -Math.sin(yr)), new Vec3(0.0, 1.0, 0.0), new Vec3(-Math.sin(yr), 0.0, Math.cos(yr))};
             double best = Double.MAX_VALUE;
-            int zone = -1;
+            int part = -1;
             for (int i = 0; i < PART_NAMES.length; i++) {
                 Vec3 c = cur.pos.get(PART_NAMES[i]);
                 org.joml.Quaternionf q = cur.rot.get(PART_NAMES[i]), q0 = st.ref.rot.get(PART_NAMES[i]);
@@ -132,13 +140,80 @@ public final class FakeDeath {
                 double sc = st.scale > 0.0F ? st.scale : 1.0;
                 double t = obb(c, ax, new double[]{HALF[i][0] * sc + 0.03, HALF[i][1] * sc + 0.03, HALF[i][2] * sc + 0.03}, from, to);
                 if (Double.isNaN(t)) continue;
-                if (t < best - 0.06 || (i == 0 && t < best + 0.06)) { best = Math.min(best, t); zone = i == 0 ? 1 : 0; }
+                if (t < best - 0.06 || (i == 0 && t < best + 0.06)) { best = Math.min(best, t); part = i; }
             }
-            return zone;
+            return part < 0 ? null : new double[]{part, best};
         } catch (ReflectiveOperationException | RuntimeException e) {
-            return -1;
+            return null;
         }
     }
+
+    // ------------------------------------------------------------------------------------------ hits while down
+    private static Vec3[][] rays(Mob mob, net.minecraft.world.damagesource.DamageSource src) {
+        Entity direct = src.getDirectEntity(), owner = src.getEntity();
+        if (direct instanceof net.minecraft.world.entity.projectile.Projectile proj) {
+            Vec3 v = proj.getDeltaMovement(), p = proj.position();
+            Vec3 eye = owner != null ? owner.getEyePosition() : null;
+            Vec3 dir = v.lengthSqr() > 1.0E-6 ? v.normalize() : (eye != null ? mob.position().add(0.0, 0.3, 0.0).subtract(eye).normalize() : null);
+            if (dir == null) return null;
+            Vec3[] a = {p.subtract(dir.scale(8.0)), p.add(dir.scale(96.0))};
+            Vec3[] b = eye != null ? new Vec3[]{eye, eye.add(owner.getLookAngle().scale(96.0))} : a;
+            return new Vec3[][]{a, b};
+        }
+        if (owner instanceof net.minecraft.world.entity.LivingEntity att && (direct == owner || direct == null)) {
+            Vec3 eye = att.getEyePosition();
+            Vec3[] a = {eye, eye.add(att.getLookAngle().scale(8.0))};
+            return new Vec3[][]{a, a};
+        }
+        return null;
+    }
+
+    /**
+     * A hit on a fake-dead zombie is dealt with here, not by PixelGore's own hit code (that one maps the hit onto a STANDING body, so
+     * the wound would land in the wrong place on a ragdoll): the part of the ragdoll that was hit is worked out, the hit point is carried
+     * over to the same place on the standing body, and the wound is carved there. A hit on the head kills (permanently).
+     */
+    @SubscribeEvent(priority = EventPriority.HIGHEST)
+    public static void onHurt(LivingHurtEvent e) {
+        if (!(e.getEntity() instanceof Mob mob) || mob.level().isClientSide() || !DOWN.containsKey(mob)) return;
+        Vec3[][] rr = rays(mob, e.getSource());
+        if (rr == null) return;   // fire, explosion, ...: handled as usual
+        State st = DOWN.get(mob);
+        double[] hit = null;
+        Vec3[] ray = rr[0];
+        hit = trace(mob, ray[0], ray[1]);
+        if (hit == null) { ray = rr[1]; hit = trace(mob, ray[0], ray[1]); }
+        if (hit == null) return;   // it missed the body: not a hit on it
+        int part = (int) hit[0];
+        Vec3 dir = ray[1].subtract(ray[0]).normalize();
+        Vec3 world = ray[0].add(dir.scale(hit[1]));
+        float amount = e.getAmount();
+        try {
+            // where on the standing body the same place is: its place in the part (undo the part's turn) put on the standing part
+            String n = PART_NAMES[part];
+            CorpseInfo.RagPose cur = CorpseInfo.poseOf(st.rag);
+            org.joml.Quaternionf d = new org.joml.Quaternionf(cur.rot.get(n)).mul(new org.joml.Quaternionf(st.ref.rot.get(n)).invert());
+            Vec3 rel = world.subtract(cur.pos.get(n));
+            org.joml.Vector3f lv = new org.joml.Quaternionf(d).invert().transform(new org.joml.Vector3f((float) rel.x, (float) rel.y, (float) rel.z));
+            Vec3 refRel = st.ref.pos.get(n).subtract(st.c1);
+            Vec3 standing = mob.position().add(0.0, 0.98, 0.0).add(refRel).add(lv.x, lv.y, lv.z);
+            double radius = Math.min(5.0, (e.getSource().getDirectEntity() instanceof net.minecraft.world.entity.projectile.Projectile ? 1.6 + 0.10 * amount : 2.5 + 0.15 * amount));
+            int removed = BodyHeal.carveAt(mob, BodyHeal.bodyOf(mob), standing, radius);
+            if (mob.level() instanceof ServerLevel lv2) {
+                lv2.sendParticles(new net.minecraft.core.particles.DustParticleOptions(new org.joml.Vector3f(0.55F, 0.0F, 0.02F), 1.1F), world.x, world.y, world.z, 10, 0.08, 0.08, 0.08, 0.03);
+            }
+            ZombieAIMod.LOGGER.info("[fakedeath] hit on {} of the ragdoll: {} voxels carved", n, removed);
+        } catch (ReflectiveOperationException | RuntimeException ex) {
+            ZombieAIMod.LOGGER.error("[fakedeath] could not place the wound: {}", ex.toString());
+        }
+        e.setCanceled(true);   // dealt with: PixelGore's own handler would carve a standing body
+        if (part == 0) {       // the head: it dies, and stays dead
+            UndreadEvents.noteHeadHit(mob);
+            mob.setHealth(0.0F);
+            mob.die(e.getSource());
+        }
+    }
+
 
     /** Where the segment a->b enters an oriented box (centre c, axes ax, half sizes h), as a distance from a; NaN = no hit. */
     private static double obb(Vec3 c, Vec3[] ax, double[] h, Vec3 a, Vec3 b) {
@@ -180,6 +255,7 @@ public final class FakeDeath {
             State st = new State();
             st.ctx = ctx;
             st.ref = CorpseInfo.poseOf(rag);
+            st.c1 = c1;
             st.scale = (float) BodyBox.scaleOf(mob);
             ZombieAIMod.LOGGER.info("[fakedeath] standing pose of the ragdoll (offsets from its centre): {}", describe(st.ref, c1));
             st.rag = rag;
@@ -205,6 +281,36 @@ public final class FakeDeath {
             ZombieAIMod.LOGGER.error("[fakedeath] could not make the ragdoll: {}", e.toString());
             return false;
         }
+    }
+
+    /** If the ragdoll's box is inside blocks it is moved out (the simulation can leave a body in a wall): up first, then sideways. */
+    private static void keepOutOfWalls(ServerLevel level, Mob mob, State st, Vec3 c, AABB b) throws ReflectiveOperationException {
+        if (level.noCollision(mob, b)) return;
+        if (st.pushed >= 12) return;
+        double[][] tries = {{0, 0.12, 0}, {0, 0.25, 0}, {0, 0.45, 0}, {0.15, 0, 0}, {-0.15, 0, 0}, {0, 0, 0.15}, {0, 0, -0.15}, {0.3, 0.1, 0}, {-0.3, 0.1, 0}, {0, 0.1, 0.3}, {0, 0.1, -0.3}, {0, 0.8, 0}};
+        for (double[] t : tries) {
+            if (level.noCollision(mob, b.move(t[0], t[1], t[2]))) {
+                CorpseInfo.shiftRagdoll(st.rag, c, t[0], t[1], t[2]);
+                st.pushed++;
+                ZombieAIMod.LOGGER.info("[fakedeath] the ragdoll was in a wall: moved out by ({}, {}, {})", t[0], t[1], t[2]);
+                return;
+            }
+        }
+    }
+
+    /** For the log: is any part of the ragdoll inside a block (the simulation clips), and how far each part is from the torso. */
+    private static void report(ServerLevel level, Mob mob, State st, AABB b) throws ReflectiveOperationException {
+        CorpseInfo.RagPose cur = CorpseInfo.poseOf(st.rag);
+        StringBuilder sb = new StringBuilder();
+        int inside = 0;
+        Vec3 torso = cur.pos.get("TORSO");
+        for (Map.Entry<String, Vec3> en : cur.pos.entrySet()) {
+            net.minecraft.core.BlockPos bp = net.minecraft.core.BlockPos.containing(en.getValue());
+            boolean in = !level.getBlockState(bp).getCollisionShape(level, bp).isEmpty();
+            if (in) inside++;
+            sb.append(en.getKey()).append(in ? "[IN BLOCK]" : "").append(torso != null ? String.format(java.util.Locale.ROOT, "(%.2f from torso) ", en.getValue().distanceTo(torso)) : " ");
+        }
+        ZombieAIMod.LOGGER.info("[fakedeath] check: box {}x{}x{}, {} part(s) inside blocks, parts: {}", String.format("%.2f", b.getXsize()), String.format("%.2f", b.getYsize()), String.format("%.2f", b.getZsize()), inside, sb);
     }
 
     private static String describe(CorpseInfo.RagPose p, Vec3 c) {
@@ -257,6 +363,8 @@ public final class FakeDeath {
                     }
                 }
                 if ((now - st.start) % 40L == 39L) send(mob, st.begin);   // for players that came into range meanwhile
+                if (r != null && (now - st.start) % 8L == 7L) keepOutOfWalls(level, mob, st, (Vec3) r[0], (AABB) r[1]);
+                if (r != null && (now - st.start) % 100L == 50L) report(level, mob, st, (AABB) r[1]);
             } catch (ReflectiveOperationException | RuntimeException ex) {
                 ZombieAIMod.LOGGER.error("[fakedeath] the ragdoll failed, the zombie stands up: {}", ex.toString());
                 release(mob, true);
@@ -290,6 +398,11 @@ public final class FakeDeath {
             try { mask = BodyHeal.limbMask(body, mob.getPersistentData()); } catch (ReflectiveOperationException | RuntimeException ignored) { }
             lbk = (mask & 12) != 0;   // a broken leg: it gets up the way a crawler does, on its arms, whatever the other leg can do
             CorpseInfo.Lying lay = CorpseInfo.measureFromCreation(mob, st.rag, st.ref, st.yaw, st.scale, lbk);
+            if (lay != null && !lbk && !lay.down && mob.getRandom().nextFloat() < 0.35F) {
+                // lying on its back it may also roll over onto its stomach first and push up from there (the roll-over is worked out from the pose, not played)
+                CorpseInfo.Lying over = CorpseInfo.measureFromCreation(mob, st.rag, st.ref, st.yaw, st.scale, true);
+                if (over != null) lay = over;
+            }
             if (lay != null) {
                 variant = lbk ? RiseMath.PROC_BROKEN : (lay.down ? RiseMath.PROC_FRONT : RiseMath.PROC_BACK);
                 roll = lay.roll;

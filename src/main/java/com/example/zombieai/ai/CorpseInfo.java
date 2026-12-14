@@ -258,7 +258,7 @@ public final class CorpseInfo {
 
 
     // ------------------------------------------------------------------------------------------ a ragdoll owned by a living zombie
-    private static Method mTick, mEncode, mWake, stepCenter, stepBounds, stepPose;
+    private static Method mTick, mEncode, mWake, mApply, stepCenter, stepBounds, stepPose;
     private static Field fSleeping;
     private static int fakeState;   // 0 not tried, 1 ok, -1 failed
 
@@ -271,6 +271,7 @@ public final class CorpseInfo {
             mTick = rc.getDeclaredMethod("tick", Entity.class); mTick.setAccessible(true);
             mEncode = rc.getDeclaredMethod("encodePose", Vec3.class); mEncode.setAccessible(true);
             mWake = rc.getDeclaredMethod("wake"); mWake.setAccessible(true);
+            mApply = rc.getDeclaredMethod("applyPose", CompoundTag.class, Vec3.class); mApply.setAccessible(true);
             fSleeping = rc.getDeclaredField("sleeping"); fSleeping.setAccessible(true);
             Class<?> sc = Class.forName(rc.getName() + "$Step");
             stepCenter = sc.getDeclaredMethod("center"); stepCenter.setAccessible(true);
@@ -304,6 +305,12 @@ public final class CorpseInfo {
     public static boolean ragdollSleeping(Object rag) throws ReflectiveOperationException { return fSleeping.getBoolean(rag); }
 
     public static void wakeRagdoll(Object rag) throws ReflectiveOperationException { mWake.invoke(rag); }
+
+    /** The whole ragdoll moved by (dx, dy, dz) (to get it out of a wall): its own pose, put back somewhere else. */
+    public static void shiftRagdoll(Object rag, Vec3 center, double dx, double dy, double dz) throws ReflectiveOperationException {
+        CompoundTag pose = (CompoundTag) mEncode.invoke(rag, center);
+        mApply.invoke(rag, pose, center.add(dx, dy, dz));
+    }
 
 
 

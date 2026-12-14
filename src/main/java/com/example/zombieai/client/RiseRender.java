@@ -17,6 +17,7 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.entity.monster.Husk;
 import net.minecraft.world.item.ItemStack;
 import net.minecraftforge.api.distmarker.Dist;
@@ -49,6 +50,7 @@ public final class RiseRender {
     private static float curG = 1.0F;
     private static float curW = 1.0F;   // 1 = the pose replaces the live one, less = blended with it
     private static final float[][] TARGET = new float[7][8];   // joint x, y, z, angle, splay, roll, own yaw, whole-body roll (L frame)
+    private static final float[][] BLEND = new float[7][6];   // the ragdoll's last pose, for the first ticks of the get-up that follows it
     private static final float[][] MODEL = new float[7][6];   // the same targets in the part's own terms: x, y, z, xRot, yRot, zRot (worked out once per frame)
     private static final Matrix4f TMP_R = new Matrix4f(), TMP_M = new Matrix4f();
     private static final Matrix4f FLIP = new Matrix4f().scale(-1.0F, -1.0F, 1.0F);
@@ -166,6 +168,11 @@ public final class RiseRender {
         }
     }
 
+    private static float wrapRad(float a) {
+        a = (float) Math.IEEEremainder(a, 2.0 * Math.PI);
+        return a;
+    }
+
     private static String sayOnce = "";
 
     /** One chat line per distinct message: tells the player how the get-up is really being drawn. */
@@ -173,7 +180,7 @@ public final class RiseRender {
         if (msg.equals(sayOnce)) return;
         sayOnce = msg;
         var pl = net.minecraft.client.Minecraft.getInstance().player;
-        if (pl != null) pl.displayClientMessage(net.minecraft.network.chat.Component.literal("[getup build fd7] " + msg), false);
+        if (pl != null) pl.displayClientMessage(net.minecraft.network.chat.Component.literal("[getup build fd9] " + msg), false);
     }
 
     private static void joint(int i, float x, float y, float z, float a, float splay, float roll, float yaw) {
@@ -203,9 +210,10 @@ public final class RiseRender {
         float pt = ev.getPartialTick();
         // A fake-dead zombie lies in its PixelGore ragdoll: every part is drawn where the ragdoll's part is.
         if (FakeDeathClient.active(e) && !RiseClient.active(e) && partMode && ev.getRenderer().getModel() instanceof HumanoidModel<?> fhm) {
-            float yawNow = Mth.rotLerp(pt, e.yBodyRotO, e.yBodyRot);
+            float yawNow = FakeDeathClient.yaw(e);
+            e.yBodyRot = yawNow; e.yBodyRotO = yawNow;   // the yaw it fell with, whatever the client's smoothing of the rotation does
             if (FakeDeathClient.fill(e, pt, yawNow, ZombieScale.of(e), MODEL)) {
-                curW = 1.0F;
+                curW = FakeDeathClient.fallIn(e, pt);   // the first ticks come out of the pose it stood in
                 curRoll = 0.0F;
                 curG = e instanceof Husk ? 1.0625F : 1.0F;
                 if (swapParts(fhm, true)) {
@@ -237,6 +245,11 @@ public final class RiseRender {
 
         curRoll = o.roll;
         if (tm != null && !(ev.getRenderer().getModel() instanceof HumanoidModel<?>)) say("model class " + ev.getRenderer().getModel().getClass().getName() + " is NOT a HumanoidModel: whole-body fallback, limbs cannot move separately");
+        if (tm != null && tm.hasOrigin) {
+            // drawn at the place and with the yaw the server gave, from the very first frame: the client's own smoothing of the entity's
+            // position and rotation (it slides / turns the body over a few ticks after the server moved it) is not seen
+            e.yBodyRot = tm.yaw; e.yBodyRotO = tm.yaw;
+        }
         if (partMode && ev.getRenderer().getModel() instanceof HumanoidModel<?> hm) {
             curG = e instanceof Husk ? 1.0625F : 1.0F;
             joint(0, 0.119F, o.hipY, o.hipZ + dz, o.leg[0], o.legSplay[0], 0, 0);
@@ -246,6 +259,24 @@ public final class RiseRender {
             joint(4, -0.3125F, o.shoulderY[1], o.shoulderZ[1] + dz, o.arm[1], o.armSplay[1], o.armRoll[1], 0);
             joint(5, 0.0F, o.neckY, o.neckZ + dz, o.head, 0, o.headRoll, o.headYaw);
             joint(6, 0.0F, o.neckY, o.neckZ + dz, o.head, 0, o.headRoll, o.headYaw);
+            if (tm != null && !tm.live && tm.t < 8.0F) {
+                // a get-up that follows a ragdoll starts from the ragdoll's last drawn pose and takes over from it within a few ticks
+                Vec3 org = tm.hasOrigin ? new Vec3(tm.ox, tm.oy, tm.oz) : e.getPosition(pt);
+                if (FakeDeathClient.fillEnded(e, org, tm.hasOrigin ? tm.yaw : e.yBodyRot, ZombieScale.of(e), BLEND)) {
+                    float w = RisePose.sm(tm.t / 8.0F);
+                    for (int i = 0; i < 7; i++) for (int k = 0; k < 6; k++) {
+                        MODEL[i][k] = k < 3 ? Mth.lerp(w, BLEND[i][k], MODEL[i][k]) : BLEND[i][k] + w * wrapRad(MODEL[i][k] - BLEND[i][k]);
+                    }
+                }
+            }
+            if (tm != null && tm.hasOrigin && tm.t < tm.total - 0.5F) {
+                // where the server put it, not where the client's smoothing has got to
+                Vec3 cur = e.getPosition(pt);
+                PoseStack ps0 = ev.getPoseStack();
+                ps0.pushPose();
+                pushed = true;
+                ps0.translate(tm.ox - cur.x, tm.oy - cur.y, tm.oz - cur.z);
+            }
             if (swapParts(hm, true)) {
                 active = true;
                 called = false;

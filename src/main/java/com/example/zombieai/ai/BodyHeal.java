@@ -275,6 +275,30 @@ public final class BodyHeal {
         }
     }
 
+    private static Method hitWorldToPixel, carveSphereM;
+
+    /**
+     * Carves a wound into the zombie's PixelGore body at a point of a STANDING body (the zombie's own position and yaw), radius in pixels.
+     * Returns the number of voxels removed, or -1 when PixelGore cannot be driven.
+     */
+    public static int carveAt(Mob mob, Object body, net.minecraft.world.phys.Vec3 standingPoint, double radius) {
+        if (!PIXELGORE || body == null) return -1;
+        try {
+            if (hitWorldToPixel == null) {
+                Class<?> hc = Class.forName("com.pixelg.gore.events.HitCalc");
+                hitWorldToPixel = hc.getMethod("worldToPixel", net.minecraft.world.entity.LivingEntity.class, net.minecraft.world.phys.Vec3.class);
+                carveSphereM = body.getClass().getMethod("carveSphere", double.class, double.class, double.class, double.class);
+            }
+            net.minecraft.world.phys.Vec3 px = (net.minecraft.world.phys.Vec3) hitWorldToPixel.invoke(null, mob, standingPoint);
+            int n = (Integer) carveSphereM.invoke(body, px.x, px.y, px.z, radius);
+            syncMob(mob, body);
+            return n;
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            ZombieAIMod.LOGGER.error("[fakedeath] could not carve the wound: {}", e.toString());
+            return -1;
+        }
+    }
+
     public static boolean crawling(Mob mob) {
         if (!PIXELGORE || !initCrawl()) return false;
         try {
